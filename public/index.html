@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>LocalDrop - Fast Offline File Transfer</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
+</head>
+<body class="dark-theme">
+  <div class="app-container">
+    <!-- Top Navigation Bar -->
+    <header class="navbar">
+      <div class="brand">
+        <div class="logo-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>LocalDrop</h1>
+          <span class="badge offline-badge">
+            <span class="pulse-dot"></span>
+            Offline LAN
+          </span>
+        </div>
+      </div>
+
+      <div class="nav-actions">
+        <div class="pin-badge" id="pinBadge" title="Session PIN (Required to pair)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>PIN: <strong id="currentPinDisplay">------</strong></span>
+          <button id="regenPinBtn" class="regen-pin-btn" title="Generate New PIN">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+          </button>
+        </div>
+
+        <div class="device-status" id="deviceStatus" title="Connected devices on local network">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="status-icon">
+            <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+            <line x1="8" y1="21" x2="16" y2="21"/>
+            <line x1="12" y1="17" x2="12" y2="21"/>
+          </svg>
+          <span id="connectedCount">1 Device</span>
+        </div>
+
+        <button id="themeToggleBtn" class="icon-button" title="Toggle Dark/Light Mode">
+          <svg id="themeIconSun" class="theme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"/>
+            <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
+            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+          </svg>
+          <svg id="themeIconMoon" class="theme-icon hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Connect / QR Code Hero Card (Mainly useful on PC to show phone how to connect) -->
+    <section class="connect-card" id="connectCard">
+      <div class="connect-content">
+        <div class="connect-info">
+          <h2>Connect Phone to this PC</h2>
+          <p class="subtitle">Both devices must be on the same <strong>Wi-Fi</strong> or <strong>Phone Mobile Hotspot</strong> (no internet or data required).</p>
+          
+          <div class="url-box">
+            <span class="url-label">Access URL:</span>
+            <div class="url-input-wrap">
+              <input type="text" id="serverUrlInput" readonly value="Detecting IP...">
+              <button id="copyUrlBtn" class="btn btn-secondary btn-sm" title="Copy URL">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                Copy
+              </button>
+            </div>
+          </div>
+
+          <div class="network-select-wrap" id="networkSelectWrap" style="display: none;">
+            <label for="networkSelect">Switch Network IP:</label>
+            <select id="networkSelect" class="network-select"></select>
+          </div>
+
+          <div class="host-actions">
+            <button id="openFolderBtn" class="btn btn-outline btn-sm" title="Open destination folder on Windows Explorer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              Open Downloads Folder
+            </button>
+            <button id="toggleQrCollapse" class="btn btn-ghost btn-sm">
+              Hide QR Code
+            </button>
+          </div>
+        </div>
+
+        <div class="qr-container" id="qrContainer">
+          <div class="qr-wrapper">
+            <img id="qrImage" src="" alt="Scan QR Code to Connect">
+            <div class="qr-overlay" id="qrPlaceholder">
+              <div class="spinner"></div>
+              <span>Generating QR...</span>
+            </div>
+          </div>
+          <p class="qr-hint">Scan with Phone Camera</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <div class="tabs-bar">
+      <button class="tab-btn active" data-tab="tabFiles">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        Files (<span id="fileCountBadge">0</span>)
+      </button>
+      <button class="tab-btn" data-tab="tabClipboard">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>
+        Clipboard & Text
+      </button>
+    </div>
+
+    <!-- TAB 1: FILES -->
+    <main id="tabFiles" class="tab-content active">
+      <!-- Drag & Drop / Upload Area -->
+      <div class="dropzone" id="dropzone">
+        <input type="file" id="fileInput" multiple style="display: none;">
+        <div class="dropzone-inner">
+          <div class="drop-icon-bounce">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+          </div>
+          <h3>Drop files here to send</h3>
+          <p class="dropzone-sub">or tap button below to browse photos, videos, or documents</p>
+          <div class="dropzone-buttons">
+            <button id="browseFilesBtn" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+              Select Files
+            </button>
+            <!-- Camera / Photo direct capture for phones -->
+            <label for="cameraInput" class="btn btn-secondary mobile-only">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              Take Photo
+            </label>
+            <input type="file" id="cameraInput" accept="image/*,video/*" capture="environment" style="display: none;">
+          </div>
+        </div>
+      </div>
+
+      <!-- Realtime Upload Progress Bar -->
+      <div class="upload-progress-card hidden" id="uploadProgressCard">
+        <div class="progress-header">
+          <div class="progress-title">
+            <span class="spinner-sm"></span>
+            <span id="progressFilename">Sending file...</span>
+          </div>
+          <span class="progress-percent" id="progressPercent">0%</span>
+        </div>
+        <div class="progress-bar-track">
+          <div class="progress-bar-fill" id="progressBarFill"></div>
+        </div>
+        <div class="progress-footer">
+          <span id="progressStats">0 MB / 0 MB</span>
+          <span id="progressSpeed">0 MB/s</span>
+        </div>
+      </div>
+
+      <!-- File List Section -->
+      <section class="files-section">
+        <div class="section-header">
+          <h2>Shared & Received Files</h2>
+          <div class="header-actions-wrap">
+            <button id="downloadAllBtn" class="btn btn-primary btn-sm" title="Download all files sequentially without zipping">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download All (<span id="downloadAllCount">0</span>)
+            </button>
+            <div class="search-filter-wrap">
+              <input type="text" id="fileSearchInput" placeholder="Filter files..." class="search-input">
+              <button id="refreshFilesBtn" class="btn btn-ghost btn-icon" title="Refresh files">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="fileListEmpty" class="empty-state">
+          <div class="empty-icon">📁</div>
+          <h3>No files yet</h3>
+          <p>Drop or select files above to transfer between your PC and Android phone.</p>
+        </div>
+
+        <div class="files-grid" id="filesGrid"></div>
+      </section>
+    </main>
+
+    <!-- TAB 2: CLIPBOARD / TEXT -->
+    <main id="tabClipboard" class="tab-content">
+      <div class="clipboard-container">
+        <div class="clipboard-sender-card">
+          <h3>Share Text, Links or Notes</h3>
+          <p class="subtitle">Instantly sends text across devices without internet.</p>
+          <textarea id="clipboardInput" rows="4" placeholder="Type or paste a link, note, phone number, or OTP here..."></textarea>
+          <div class="clipboard-actions">
+            <button id="sendClipboardBtn" class="btn btn-primary">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+              Send to All Devices
+            </button>
+            <button id="pasteClipboardBtn" class="btn btn-secondary">
+              Paste from My Device
+            </button>
+          </div>
+        </div>
+
+        <div class="clipboard-history-section">
+          <div class="section-header">
+            <h3>Recent Shared Notes</h3>
+            <button id="clearAllClipboardBtn" class="btn btn-ghost btn-sm btn-danger-text" title="Clear all shared notes">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+              Clear All
+            </button>
+          </div>
+          <div id="clipboardEmpty" class="empty-state">
+            <div class="empty-icon">📋</div>
+            <h3>No shared text yet</h3>
+            <p>Send text from phone or PC and it will appear here immediately.</p>
+          </div>
+          <div class="clipboard-list" id="clipboardList"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Media Preview Lightbox Modal -->
+  <div class="modal" id="previewModal">
+    <div class="modal-backdrop" id="modalBackdrop"></div>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h4 id="previewModalTitle">File Preview</h4>
+        <div class="modal-actions">
+          <a id="previewDownloadBtn" class="btn btn-secondary btn-sm" download>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Download
+          </a>
+          <button id="closeModalBtn" class="btn btn-ghost btn-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="modal-body" id="previewModalBody">
+        <!-- Media content dynamically injected -->
+      </div>
+    </div>
+  </div>
+
+  <!-- PIN Lock Screen Modal -->
+  <div class="pin-lock-modal hidden" id="pinLockModal">
+    <div class="pin-lock-backdrop"></div>
+    <div class="pin-lock-box">
+      <div class="lock-icon-circle">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      </div>
+      <h2>6-Digit PIN Required</h2>
+      <p class="lock-sub">Enter the 6-digit session PIN shown on your PC screen or scan the QR code to connect.</p>
+      
+      <div class="pin-input-container">
+        <input type="text" id="pinInput" maxlength="6" inputmode="numeric" pattern="[0-9]*" placeholder="000000" autocomplete="off" autofocus>
+      </div>
+
+      <button id="unlockBtn" class="btn btn-primary btn-block">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 11V7a5 5 0 0 1 9.9-1"/><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/></svg>
+        Pair & Connect
+      </button>
+
+      <div id="pinErrorMsg" class="pin-error-msg hidden">Incorrect PIN. Please check the code on your PC.</div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

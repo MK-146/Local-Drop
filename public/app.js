@@ -1,17 +1,19 @@
 /**
  * LocalDrop - Client Application
- * Fast, offline-first, bidirectional file transfer between PC & Android
- * Protected by 6-Digit Session PIN
+ * Fast, offline-first & public-ready multi-room file transfer (PC <-> Phone & Phone <-> Phone)
+ * Authenticated via HttpOnly session cookies
  */
 
 // Application State
 const state = {
+  bootstrap: null,
   serverInfo: null,
+  roomId: null,
+  pin: null,
   files: [],
   clipboard: [],
-  selectedNetworkIp: null,
-  pin: sessionStorage.getItem('localdrop_pin') || null,
-  token: sessionStorage.getItem('localdrop_token') || null,
+  devices: [],
+  deviceName: localStorage.getItem('localdrop_device_name') || '',
   ws: null,
   wsReconnectTimer: null,
   audioContext: null
@@ -25,6 +27,10 @@ const el = {
   themeIconMoon: document.getElementById('themeIconMoon'),
 
   // Navbar / Info
+  modeBadgeText: document.getElementById('modeBadgeText'),
+  roomBadge: document.getElementById('roomBadge'),
+  currentRoomDisplay: document.getElementById('currentRoomDisplay'),
+  switchRoomBtn: document.getElementById('switchRoomBtn'),
   deviceStatus: document.getElementById('deviceStatus'),
   connectedCount: document.getElementById('connectedCount'),
   pinBadge: document.getElementById('pinBadge'),
@@ -33,13 +39,19 @@ const el = {
 
   // Connect / QR
   connectCard: document.getElementById('connectCard'),
+  connectTitle: document.getElementById('connectTitle'),
+  connectSubtitle: document.getElementById('connectSubtitle'),
   serverUrlInput: document.getElementById('serverUrlInput'),
   copyUrlBtn: document.getElementById('copyUrlBtn'),
   networkSelectWrap: document.getElementById('networkSelectWrap'),
   networkSelect: document.getElementById('networkSelect'),
+  roomDevicesList: document.getElementById('roomDevicesList'),
+  editDeviceNameBtn: document.getElementById('editDeviceNameBtn'),
+  qrContainer: document.getElementById('qrContainer'),
   qrImage: document.getElementById('qrImage'),
   qrPlaceholder: document.getElementById('qrPlaceholder'),
   openFolderBtn: document.getElementById('openFolderBtn'),
+  createRoomInlineBtn: document.getElementById('createRoomInlineBtn'),
   toggleQrCollapse: document.getElementById('toggleQrCollapse'),
 
   // Tabs
@@ -49,6 +61,7 @@ const el = {
 
   // Dropzone & Upload
   dropzone: document.getElementById('dropzone'),
+  dropzoneLimitSub: document.getElementById('dropzoneLimitSub'),
   fileInput: document.getElementById('fileInput'),
   browseFilesBtn: document.getElementById('browseFilesBtn'),
   cameraInput: document.getElementById('cameraInput'),
@@ -83,15 +96,48 @@ const el = {
   previewModalBody: document.getElementById('previewModalBody'),
   previewDownloadBtn: document.getElementById('previewDownloadBtn'),
 
-  // PIN Lock Screen Modal
+  // PIN Lock & Room Lobby Modal
   pinLockModal: document.getElementById('pinLockModal'),
+  closeLobbyBtn: document.getElementById('closeLobbyBtn'),
+  lobbyTitle: document.getElementById('lobbyTitle'),
+  lobbySubtitle: document.getElementById('lobbySubtitle'),
+  roomCodeFieldWrap: document.getElementById('roomCodeFieldWrap'),
+  roomCodeInput: document.getElementById('roomCodeInput'),
   pinInput: document.getElementById('pinInput'),
   unlockBtn: document.getElementById('unlockBtn'),
+  createRoomLobbyBtn: document.getElementById('createRoomLobbyBtn'),
   pinErrorMsg: document.getElementById('pinErrorMsg'),
 
   // Toasts
   toastContainer: document.getElementById('toastContainer')
 };
+
+// -------------------------------------------------------------
+// Device Identity Helpers (PC vs Phone-to-Phone)
+// -------------------------------------------------------------
+function getDeviceInfo() {
+  const ua = navigator.userAgent || '';
+  let type = 'desktop';
+  let defaultName = 'Windows PC';
+  if (/Android/i.test(ua)) {
+    type = 'phone';
+    defaultName = 'Android Phone';
+  } else if (/iPhone|iPad|iPod/i.test(ua)) {
+    type = 'phone';
+    defaultName = 'iPhone';
+  } else if (/Macintosh|Mac OS/i.test(ua)) {
+    type = 'desktop';
+    defaultName = 'Mac';
+  } else if (/Linux/i.test(ua)) {
+    type = 'desktop';
+    defaultName = 'Linux PC';
+  }
+
+  return {
+    name: state.deviceName || defaultName,
+    type
+  };
+}
 
 // -------------------------------------------------------------
 // Audio Feedback (Synthesized chime, 0% internet/file needed)
@@ -115,8 +161,8 @@ function playChime(type = 'success') {
     const now = ctx.currentTime;
 
     if (type === 'success') {
-      osc.frequency.setValueAtTime(587.33, now); // D5
-      osc.frequency.setValueAtTime(880.00, now + 0.1); // A5
+      osc.frequency.setValueAtTime(587.33, now);
+      osc.frequency.setValueAtTime(880.00, now + 0.1);
       gain.gain.setValueAtTime(0.12, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
       osc.connect(gain);
@@ -143,7 +189,7 @@ function playChime(type = 'success') {
 function showToast(message, type = 'info', duration = 3500) {
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
-  
+
   let iconSvg = '';
   if (type === 'success') {
     iconSvg = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#10b981" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg>';
@@ -188,44 +234,48 @@ function formatBytes(bytes) {
 
 function formatDate(timestamp) {
   const date = new Date(timestamp);
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + 
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
     ' · ' + date.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
-// Helper: Authenticated fetch wrapper
+// Authenticated fetch wrapper (cookies sent automatically by browser)
 async function authFetch(url, options = {}) {
   options.headers = options.headers || {};
-  if (state.token) {
-    options.headers['x-auth-token'] = state.token;
-  }
-  if (state.pin) {
-    options.headers['x-session-pin'] = state.pin;
+  if (state.roomId) {
+    options.headers['x-room-id'] = state.roomId;
   }
   const res = await fetch(url, options);
   if (res.status === 401) {
-    showPinLock();
-    throw new Error('Unauthorized: 6-Digit PIN required');
+    showPinLock({ allowClose: false });
+    throw new Error('Unauthorized: Room & 6-Digit PIN required');
   }
   return res;
 }
 
-// Helper: Build authenticated download/preview URL
-function getAuthedUrl(baseUrl) {
-  const separator = baseUrl.includes('?') ? '&' : '?';
-  const params = [];
-  if (state.pin) params.push(`pin=${encodeURIComponent(state.pin)}`);
-  if (state.token) params.push(`token=${encodeURIComponent(state.token)}`);
-  return params.length > 0 ? `${baseUrl}${separator}${params.join('&')}` : baseUrl;
-}
-
 // -------------------------------------------------------------
-// Security: PIN Lock Screen & Authentication
+// Room Lobby & PIN Authentication
 // -------------------------------------------------------------
-function showPinLock() {
+function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
   el.pinLockModal.classList.remove('hidden');
-  el.pinInput.value = '';
   el.pinErrorMsg.classList.add('hidden');
-  setTimeout(() => el.pinInput.focus(), 100);
+  el.pinInput.value = '';
+
+  const defaultRoom = state.bootstrap?.defaultRoomId || '';
+  el.roomCodeInput.value = prefillRoom || state.roomId || defaultRoom || '';
+
+  if (allowClose && state.roomId) {
+    el.closeLobbyBtn.classList.remove('hidden');
+  } else {
+    el.closeLobbyBtn.classList.add('hidden');
+  }
+
+  setTimeout(() => {
+    if (el.roomCodeInput.value) {
+      el.pinInput.focus();
+    } else {
+      el.roomCodeInput.focus();
+    }
+  }, 100);
 }
 
 function hidePinLock() {
@@ -233,8 +283,16 @@ function hidePinLock() {
   el.pinErrorMsg.classList.add('hidden');
 }
 
-async function verifyPin(pinToVerify) {
+async function verifyRoomAndPin(roomId, pinToVerify) {
+  const cleanRoom = (roomId || state.bootstrap?.defaultRoomId || '').toString().trim().toLowerCase();
   const cleanPin = (pinToVerify || '').toString().trim();
+
+  if (!cleanRoom) {
+    el.pinErrorMsg.textContent = 'Please enter a Room Code (e.g. main or create a new room).';
+    el.pinErrorMsg.classList.remove('hidden');
+    return false;
+  }
+
   if (cleanPin.length !== 6 || !/^\d{6}$/.test(cleanPin)) {
     el.pinErrorMsg.textContent = 'Please enter a valid 6-digit PIN';
     el.pinErrorMsg.classList.remove('hidden');
@@ -245,54 +303,86 @@ async function verifyPin(pinToVerify) {
     const res = await fetch('/api/auth/verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: cleanPin })
+      body: JSON.stringify({ roomId: cleanRoom, pin: cleanPin })
     });
     const data = await res.json();
     if (data.success) {
+      state.roomId = data.roomId;
       state.pin = data.pin;
-      state.token = data.token;
-      sessionStorage.setItem('localdrop_pin', data.pin);
-      sessionStorage.setItem('localdrop_token', data.token);
-      el.currentPinDisplay.textContent = data.pin;
+      updateUrlWithoutPin(data.roomId);
       hidePinLock();
       playChime('success');
-      showToast('Device paired successfully!', 'success');
-      
-      // Load app data
-      fetchServerInfo();
-      fetchFiles();
-      fetchClipboard();
-      initWebSocket();
+      showToast(`Joined room ${data.roomId.toUpperCase()}!`, 'success');
+
+      await loadActiveRoom();
       return true;
     } else {
-      el.pinErrorMsg.textContent = data.error || 'Incorrect PIN. Check the code on your PC.';
+      el.pinErrorMsg.textContent = data.error || 'Incorrect Room Code or PIN.';
       el.pinErrorMsg.classList.remove('hidden');
       return false;
     }
   } catch (err) {
-    el.pinErrorMsg.textContent = 'Connection error. Make sure both devices are on the same Wi-Fi.';
+    el.pinErrorMsg.textContent = 'Connection error. Check your network connection.';
     el.pinErrorMsg.classList.remove('hidden');
     return false;
   }
 }
 
+async function createNewRoom() {
+  try {
+    const res = await fetch('/api/rooms', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) {
+      showToast(data.error || 'Failed to create room', 'error');
+      return;
+    }
+
+    state.roomId = data.room.id;
+    state.pin = data.room.pin;
+    updateUrlWithoutPin(data.room.id);
+    hidePinLock();
+    playChime('success');
+    showToast(`Private Room ${data.room.id.toUpperCase()} created! Share QR or PIN.`, 'success', 4500);
+
+    await loadActiveRoom();
+  } catch (err) {
+    showToast('Failed to create room', 'error');
+  }
+}
+
 async function regeneratePin() {
-  if (!confirm('Generate a new 6-digit PIN? Connected devices will need to reconnect with the new PIN.')) return;
+  if (!confirm('Generate a new 6-digit PIN? Other devices in this room will need the new PIN.')) return;
   try {
     const res = await authFetch('/api/auth/regenerate-pin', { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       state.pin = data.pin;
-      state.token = data.token;
-      sessionStorage.setItem('localdrop_pin', data.pin);
-      sessionStorage.setItem('localdrop_token', data.token);
       el.currentPinDisplay.textContent = data.pin;
       showToast(`New PIN generated: ${data.pin}`, 'info');
-      fetchServerInfo();
+      await fetchServerInfo();
     }
   } catch (e) {
     showToast('Failed to regenerate PIN', 'error');
   }
+}
+
+function updateUrlWithoutPin(roomId) {
+  try {
+    const target = roomId && roomId !== 'main' ? `/?room=${encodeURIComponent(roomId)}` : '/';
+    window.history.replaceState({}, document.title, target);
+  } catch (e) {
+    // ignore
+  }
+}
+
+async function loadActiveRoom() {
+  await fetchServerInfo();
+  await Promise.all([fetchFiles(), fetchClipboard()]);
+  initWebSocket();
 }
 
 // -------------------------------------------------------------
@@ -334,27 +424,31 @@ function initTheme() {
 }
 
 // -------------------------------------------------------------
-// WebSocket Realtime Channel
+// WebSocket Realtime Channel (Room-scoped)
 // -------------------------------------------------------------
 function initWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const queryParams = [];
-  if (state.pin) queryParams.push(`pin=${encodeURIComponent(state.pin)}`);
-  if (state.token) queryParams.push(`token=${encodeURIComponent(state.token)}`);
-  const wsUrl = `${protocol}//${window.location.host}?${queryParams.join('&')}`;
+  const roomQuery = state.roomId ? `?room=${encodeURIComponent(state.roomId)}` : '';
+  const wsUrl = `${protocol}//${window.location.host}${roomQuery}`;
 
   try {
     if (state.ws) {
+      state.ws.onclose = null;
       state.ws.close();
     }
     state.ws = new WebSocket(wsUrl);
 
     state.ws.onopen = () => {
       clearTimeout(state.wsReconnectTimer);
-      if (state.pin || state.token) {
+      const dev = getDeviceInfo();
+      if (state.roomId) {
         state.ws.send(JSON.stringify({
           event: 'auth',
-          data: { pin: state.pin, token: state.token }
+          data: {
+            roomId: state.roomId,
+            deviceName: dev.name,
+            deviceType: dev.type
+          }
         }));
       }
     };
@@ -370,7 +464,9 @@ function initWebSocket() {
 
     state.ws.onclose = () => {
       clearTimeout(state.wsReconnectTimer);
-      state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
+      if (state.roomId) {
+        state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
+      }
     };
 
     state.ws.onerror = () => {
@@ -378,14 +474,19 @@ function initWebSocket() {
     };
   } catch (err) {
     clearTimeout(state.wsReconnectTimer);
-    state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
+    if (state.roomId) {
+      state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
+    }
   }
 }
 
 function handleWsEvent(event, data) {
-  if (event === 'client_count') {
+  if (event === 'room_devices') {
+    state.devices = data.devices || [];
+    renderRoomDevices();
+  } else if (event === 'client_count') {
     const count = data.count || 1;
-    el.connectedCount.textContent = count === 1 ? '1 Device' : `${count} Devices Connected`;
+    el.connectedCount.textContent = count === 1 ? '1 Device' : `${count} Devices`;
   } else if (event === 'files_received') {
     fetchFiles();
     playChime('success');
@@ -403,13 +504,30 @@ function handleWsEvent(event, data) {
     state.clipboard = [];
     renderClipboard();
   } else if (event === 'pin_changed') {
-    showToast('Session PIN was changed by host. Reconnecting...', 'error');
+    showToast('Room PIN was changed. Please enter the new PIN.', 'error');
     state.pin = null;
-    state.token = null;
-    sessionStorage.removeItem('localdrop_pin');
-    sessionStorage.removeItem('localdrop_token');
-    showPinLock();
+    showPinLock({ allowClose: false, prefillRoom: state.roomId });
   }
+}
+
+function renderRoomDevices() {
+  const count = state.devices.length || 1;
+  el.connectedCount.textContent = count === 1 ? '1 Device' : `${count} Devices`;
+
+  if (!el.roomDevicesList) return;
+  if (state.devices.length === 0) {
+    el.roomDevicesList.innerHTML = '<span class="device-chip">Waiting for devices...</span>';
+    return;
+  }
+
+  el.roomDevicesList.innerHTML = '';
+  state.devices.forEach((dev) => {
+    const icon = dev.type === 'phone' ? '📱' : dev.type === 'desktop' ? '💻' : '🌐';
+    const chip = document.createElement('span');
+    chip.className = 'device-chip';
+    chip.textContent = `${icon} ${dev.name}`;
+    el.roomDevicesList.appendChild(chip);
+  });
 }
 
 // -------------------------------------------------------------
@@ -421,26 +539,39 @@ async function fetchServerInfo() {
     const data = await res.json();
     state.serverInfo = data;
 
-    const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    
-    // Set PIN display
-    if (data.pin) {
-      state.pin = data.pin;
-      el.currentPinDisplay.textContent = data.pin;
+    if (data.room) {
+      state.roomId = data.room.id;
+      state.pin = data.room.pin;
+      el.currentRoomDisplay.textContent = data.room.id.toUpperCase();
+      el.currentPinDisplay.textContent = data.room.pin;
     }
 
-    // Set URL
-    const displayUrl = isLocalhost ? (data.pairUrl || data.url) : window.location.origin;
-    el.serverUrlInput.value = displayUrl;
+    if (data.publicMode) {
+      el.modeBadgeText.textContent = 'Public Multi-Room';
+      el.connectTitle.textContent = 'Share Room for PC or Phone-to-Phone';
+      const ttl = data.limits?.fileTtlMinutes;
+      const maxSize = data.limits?.maxFileSizeBytes ? formatBytes(data.limits.maxFileSizeBytes) : '';
+      el.connectSubtitle.textContent = ttl
+        ? `Scan QR or share Room Code & PIN. Files auto-delete after ${ttl} mins.`
+        : 'Scan QR or share Room Code & PIN with your other device.';
+      if (maxSize) {
+        el.dropzoneLimitSub.textContent = `Max ${maxSize} per file · Private room`;
+      }
+    } else {
+      el.modeBadgeText.textContent = 'Offline LAN';
+      el.connectTitle.textContent = 'Pair PC or Another Phone';
+      el.connectSubtitle.textContent = 'Both devices must be on the same Wi-Fi or Mobile Hotspot (no internet needed).';
+    }
 
-    // Set QR Code
+    el.serverUrlInput.value = data.pairUrl || data.url;
+
     if (data.qrCodeDataUrl) {
       el.qrImage.src = data.qrCodeDataUrl;
       el.qrPlaceholder.style.display = 'none';
     }
 
-    // Populate network interface switch if multiple are available
-    if (data.addresses && data.addresses.length > 1 && isLocalhost) {
+    // Network interface selector (only for local PC host with multiple interfaces)
+    if (data.addresses && data.addresses.length > 1 && data.isLocalHostClient) {
       el.networkSelectWrap.style.display = 'flex';
       el.networkSelect.innerHTML = '';
       data.addresses.forEach((addr) => {
@@ -451,27 +582,36 @@ async function fetchServerInfo() {
         el.networkSelect.appendChild(option);
       });
 
-      el.networkSelect.addEventListener('change', async (e) => {
+      el.networkSelect.onchange = async (e) => {
         const newIp = e.target.value;
-        const newUrl = `http://${newIp}:${data.port}/?pin=${state.pin || ''}`;
-        el.serverUrlInput.value = newUrl;
         try {
           el.qrPlaceholder.style.display = 'flex';
-          el.qrImage.src = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(newUrl)}`;
-          el.qrPlaceholder.style.display = 'none';
+          const qrRes = await authFetch(`/api/qr?ip=${encodeURIComponent(newIp)}`);
+          const qrData = await qrRes.json();
+          if (qrData.qrCodeDataUrl) {
+            el.qrImage.src = qrData.qrCodeDataUrl;
+            el.serverUrlInput.value = qrData.pairUrl;
+          }
         } catch (err) {
+          // ignore
+        } finally {
           el.qrPlaceholder.style.display = 'none';
         }
-      });
+      };
+    } else {
+      el.networkSelectWrap.style.display = 'none';
     }
 
-    if (!isLocalhost) {
+    // Open Windows folder button only available when viewing on the local PC host
+    if (!data.isLocalHostClient || data.publicMode) {
       el.openFolderBtn.style.display = 'none';
-      el.connectCard.classList.add('collapsed');
-      el.toggleQrCollapse.textContent = 'Show QR Code';
-      el.qrContainer.style.display = 'none';
-      // Hide PIN regen button for guest phones
-      el.regenPinBtn.style.display = 'none';
+    } else {
+      el.openFolderBtn.style.display = 'inline-flex';
+    }
+
+    if (data.devices) {
+      state.devices = data.devices;
+      renderRoomDevices();
     }
   } catch (err) {
     console.error('Failed to load server info', err);
@@ -558,10 +698,9 @@ function uploadFiles(fileList) {
 
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/upload', true);
-
-  // Attach PIN / Token headers
-  if (state.token) xhr.setRequestHeader('x-auth-token', state.token);
-  if (state.pin) xhr.setRequestHeader('x-session-pin', state.pin);
+  if (state.roomId) {
+    xhr.setRequestHeader('x-room-id', state.roomId);
+  }
 
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable) {
@@ -587,7 +726,7 @@ function uploadFiles(fileList) {
       el.progressBarFill.style.width = '100%';
       el.progressPercent.textContent = '100%';
       el.progressSpeed.textContent = 'Done!';
-      
+
       playChime('success');
       showToast(`Successfully transferred ${fileCount} file(s)!`, 'success');
 
@@ -597,10 +736,15 @@ function uploadFiles(fileList) {
 
       fetchFiles();
     } else if (xhr.status === 401) {
-      showPinLock();
+      showPinLock({ allowClose: false });
       el.uploadProgressCard.classList.add('hidden');
     } else {
-      showToast('Upload failed: ' + xhr.statusText, 'error');
+      let msg = xhr.statusText;
+      try {
+        const parsed = JSON.parse(xhr.responseText);
+        if (parsed.error) msg = parsed.error;
+      } catch (e) {}
+      showToast('Upload failed: ' + msg, 'error', 5000);
       el.uploadProgressCard.classList.add('hidden');
     }
   };
@@ -623,7 +767,7 @@ async function fetchFiles() {
     state.files = data.files || [];
     renderFiles();
   } catch (err) {
-    // Auth error handled in authFetch
+    // Handled in authFetch
   }
 }
 
@@ -666,7 +810,6 @@ function renderFiles() {
     }
 
     const canPreview = file.isImage || file.isVideo || file.isAudio;
-    const authedDownloadUrl = getAuthedUrl(file.url);
 
     card.innerHTML = `
       <div class="file-card-top">
@@ -685,7 +828,7 @@ function renderFiles() {
             Preview
           </button>
         ` : ''}
-        <a href="${authedDownloadUrl}" class="btn btn-primary btn-sm" download="${escapeHtml(file.name)}">
+        <a href="${file.url}" class="btn btn-primary btn-sm" download="${escapeHtml(file.name)}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Save
         </a>
@@ -724,7 +867,6 @@ async function deleteFile(filename) {
   }
 }
 
-// Download all files individually without zipping
 async function downloadAllFiles() {
   const query = el.fileSearchInput.value.toLowerCase().trim();
   const filesToDownload = state.files.filter((f) => f.name.toLowerCase().includes(query));
@@ -744,7 +886,7 @@ async function downloadAllFiles() {
     el.downloadAllBtn.innerHTML = `Downloading ${i + 1}/${filesToDownload.length}...`;
 
     const a = document.createElement('a');
-    a.href = getAuthedUrl(file.url);
+    a.href = file.url;
     a.download = file.name;
     document.body.appendChild(a);
     a.click();
@@ -766,12 +908,12 @@ async function downloadAllFiles() {
 // -------------------------------------------------------------
 function openPreviewModal(file) {
   el.previewModalTitle.textContent = file.name;
-  const authedUrl = getAuthedUrl(file.url);
-  el.previewDownloadBtn.href = authedUrl;
+  el.previewDownloadBtn.href = file.url;
   el.previewDownloadBtn.setAttribute('download', file.name);
 
   el.previewModalBody.innerHTML = '';
-  const inlineUrl = getAuthedUrl(`${file.url}?inline=true`);
+  const separator = file.url.includes('?') ? '&' : '?';
+  const inlineUrl = `${file.url}${separator}inline=true`;
 
   if (file.isImage) {
     const img = document.createElement('img');
@@ -810,7 +952,7 @@ async function fetchClipboard() {
     state.clipboard = data.clipboard || [];
     renderClipboard();
   } catch (err) {
-    // Auth error handled in authFetch
+    // Handled in authFetch
   }
 }
 
@@ -869,18 +1011,18 @@ async function sendClipboardText() {
     return;
   }
 
-  const deviceName = /Mobi|Android/i.test(navigator.userAgent) ? 'Android Phone' : 'Windows PC';
+  const dev = getDeviceInfo();
 
   try {
     const res = await authFetch('/api/clipboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, sender: deviceName })
+      body: JSON.stringify({ text, sender: dev.name })
     });
     const data = await res.json();
     if (data.success) {
       el.clipboardInput.value = '';
-      showToast('Text sent to all devices!', 'success');
+      showToast('Text sent to room!', 'success');
       fetchClipboard();
     }
   } catch (err) {
@@ -906,7 +1048,7 @@ async function deleteClipboardItem(id) {
 
 async function clearAllClipboard() {
   if (state.clipboard.length === 0) return;
-  if (!confirm('Are you sure you want to delete all shared notes?')) return;
+  if (!confirm('Are you sure you want to delete all shared notes in this room?')) return;
 
   try {
     const res = await authFetch('/api/clipboard', { method: 'DELETE' });
@@ -927,7 +1069,6 @@ async function clearAllClipboard() {
 // Event Listeners & Initialization
 // -------------------------------------------------------------
 function initEventListeners() {
-  // Tabs switching
   el.tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetTabId = btn.getAttribute('data-tab');
@@ -938,19 +1079,17 @@ function initEventListeners() {
     });
   });
 
-  // Copy server URL
   el.copyUrlBtn.addEventListener('click', () => {
     navigator.clipboard.writeText(el.serverUrlInput.value).then(() => {
-      showToast('URL copied to clipboard!', 'success');
+      showToast('Pair link copied! Open or scan on your other device.', 'success');
     }).catch(() => {
-      showToast('Failed to copy URL', 'error');
+      showToast('Failed to copy link', 'error');
     });
   });
 
-  // Open Windows Folder
   el.openFolderBtn.addEventListener('click', async () => {
     try {
-      const res = await fetch('/api/open-folder', { method: 'POST' });
+      const res = await authFetch('/api/open-folder', { method: 'POST' });
       const data = await res.json();
       if (data.success) {
         showToast('Opening folder on Windows...', 'info');
@@ -962,7 +1101,6 @@ function initEventListeners() {
     }
   });
 
-  // Toggle QR Code Card
   el.toggleQrCollapse.addEventListener('click', () => {
     const isHidden = el.qrContainer.style.display === 'none';
     if (isHidden) {
@@ -974,14 +1112,12 @@ function initEventListeners() {
     }
   });
 
-  // Filter & Download files
   el.fileSearchInput.addEventListener('input', renderFiles);
   el.refreshFilesBtn.addEventListener('click', fetchFiles);
   if (el.downloadAllBtn) {
     el.downloadAllBtn.addEventListener('click', downloadAllFiles);
   }
 
-  // Clipboard actions
   el.sendClipboardBtn.addEventListener('click', sendClipboardText);
   if (el.clearAllClipboardBtn) {
     el.clearAllClipboardBtn.addEventListener('click', clearAllClipboard);
@@ -996,29 +1132,61 @@ function initEventListeners() {
     }
   });
 
+  // Room Lobby & Switching
+  if (el.switchRoomBtn) {
+    el.switchRoomBtn.addEventListener('click', () => {
+      showPinLock({ allowClose: Boolean(state.roomId) });
+    });
+  }
+  if (el.createRoomInlineBtn) {
+    el.createRoomInlineBtn.addEventListener('click', createNewRoom);
+  }
+  if (el.createRoomLobbyBtn) {
+    el.createRoomLobbyBtn.addEventListener('click', createNewRoom);
+  }
+  if (el.closeLobbyBtn) {
+    el.closeLobbyBtn.addEventListener('click', hidePinLock);
+  }
+
+  // Rename device (great for Phone-to-Phone clarity)
+  if (el.editDeviceNameBtn) {
+    el.editDeviceNameBtn.addEventListener('click', () => {
+      const current = getDeviceInfo();
+      const nextName = prompt('Enter a name for this device (visible to others in your room):', current.name);
+      if (nextName && nextName.trim()) {
+        state.deviceName = nextName.trim().slice(0, 40);
+        localStorage.setItem('localdrop_device_name', state.deviceName);
+        if (state.ws && state.ws.readyState === 1) {
+          state.ws.send(JSON.stringify({
+            event: 'set_device',
+            data: { deviceName: state.deviceName, deviceType: current.type }
+          }));
+        }
+        showToast(`Renamed device to "${state.deviceName}"`, 'success');
+      }
+    });
+  }
+
   // PIN Unlock Modal actions
   el.unlockBtn.addEventListener('click', () => {
-    verifyPin(el.pinInput.value);
+    verifyRoomAndPin(el.roomCodeInput.value, el.pinInput.value);
   });
   el.pinInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {
-      verifyPin(el.pinInput.value);
+      verifyRoomAndPin(el.roomCodeInput.value, el.pinInput.value);
     }
   });
   el.pinInput.addEventListener('input', () => {
     el.pinErrorMsg.classList.add('hidden');
-    // Auto submit once 6 digits are typed
-    if (el.pinInput.value.length === 6) {
-      verifyPin(el.pinInput.value);
+    if (el.pinInput.value.length === 6 && el.roomCodeInput.value.trim()) {
+      verifyRoomAndPin(el.roomCodeInput.value, el.pinInput.value);
     }
   });
 
-  // Regenerate PIN button
   if (el.regenPinBtn) {
     el.regenPinBtn.addEventListener('click', regeneratePin);
   }
 
-  // Modal close
   el.closeModalBtn.addEventListener('click', closePreviewModal);
   el.modalBackdrop.addEventListener('click', closePreviewModal);
   document.addEventListener('keydown', (e) => {
@@ -1034,31 +1202,29 @@ document.addEventListener('DOMContentLoaded', async () => {
   initEventListeners();
   initUploadHandlers();
 
-  // Check if PIN was passed in the URL (e.g. from scanning QR code)
+  // Check URL for room (?room=xyz or /r/xyz) and hash PIN (#pin=123456 or ?pin=123456)
   const urlParams = new URLSearchParams(window.location.search);
-  const urlPin = urlParams.get('pin');
+  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+  const pathMatch = window.location.pathname.match(/^\/r\/([a-zA-Z0-9_-]{3,24})$/);
 
-  if (urlPin && urlPin.length === 6) {
-    // Auto pair with PIN from QR code
-    await verifyPin(urlPin);
-  } else if (state.pin) {
-    // Try cached session PIN
-    const success = await verifyPin(state.pin);
-    if (!success) {
-      showPinLock();
-    }
+  const urlRoom = urlParams.get('room') || (pathMatch ? pathMatch[1] : null);
+  const urlPin = hashParams.get('pin') || urlParams.get('pin');
+
+  try {
+    const bootRes = await fetch('/api/bootstrap');
+    state.bootstrap = await bootRes.json();
+  } catch (e) {
+    state.bootstrap = { publicMode: false, defaultRoomId: 'main', isAuthorized: false };
+  }
+
+  const targetRoom = urlRoom || state.bootstrap.currentRoomId || state.bootstrap.defaultRoomId || '';
+
+  if (urlPin && /^\d{6}$/.test(urlPin)) {
+    await verifyRoomAndPin(targetRoom, urlPin);
+  } else if (state.bootstrap.isAuthorized && (!urlRoom || urlRoom === state.bootstrap.currentRoomId)) {
+    state.roomId = state.bootstrap.currentRoomId;
+    await loadActiveRoom();
   } else {
-    // Check if localhost (PC host)
-    const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    if (isLocalhost) {
-      // Localhost is auto-authorized
-      fetchServerInfo();
-      fetchFiles();
-      fetchClipboard();
-      initWebSocket();
-    } else {
-      // Remote phone without PIN in URL: show PIN Lock screen
-      showPinLock();
-    }
+    showPinLock({ allowClose: false, prefillRoom: urlRoom || state.bootstrap.defaultRoomId || '' });
   }
 });

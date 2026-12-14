@@ -315,7 +315,7 @@ public class LocalDropServer {
 
         // Bootstrap
         if ("GET".equals(method) && "/api/bootstrap".equals(path)) {
-            RoomManager.RoomState room = resolveAuthorizedRoom(query, headers, cookies, remoteIp);
+            RoomManager.RoomState room = resolveAuthorizedRoom(query, headers, cookies, remoteIp).room;
             JSONObject json = new JSONObject();
             json.put("publicMode", false);
             json.put("defaultRoomId", RoomManager.DEFAULT_ROOM_ID);
@@ -332,6 +332,16 @@ public class LocalDropServer {
             try {
                 if (!body.isEmpty()) reqName = new JSONObject(body).optString("name", "");
             } catch (Exception ignored) {}
+
+            // Room creation has its own per-IP counter (separate from PIN guesses)
+            String createKey = "create:" + remoteIp;
+            SecurityManager.RateCheckResult createLimit = SecurityManager.checkRateLimit(createKey);
+            if (!createLimit.allowed) {
+                sendRateLimited(rawOut, createLimit.retryAfterSec,
+                        "Too many rooms created. Try again in " + createLimit.retryAfterSec + "s.");
+                return;
+            }
+            SecurityManager.recordFailure(createKey);
 
             RoomManager.RoomState room = roomManager.createRoom(null, reqName, false);
             String setCookie = buildSessionCookie(room);
@@ -361,22 +371,19 @@ public class LocalDropServer {
                 return;
             }
 
-            String rateKey = "pin:" + remoteIp + ":" + roomId;
-            SecurityManager.RateCheckResult limit = SecurityManager.checkRateLimit(rateKey);
-            if (!limit.allowed) {
-                sendError(rawOut, 429, "Too Many Requests",
-                        "Too many incorrect attempts. Try again in " + limit.retryAfterSec + "s.");
+            RoomManager.RoomState room = roomManager.getRoom(roomId);
+            SecurityManager.PinCheck check = SecurityManager.checkPin(
+                    remoteIp, room != null ? room.id : null, room != null ? room.pin : null, pin);
+            if (check.limited) {
+                sendRateLimited(rawOut, check.retryAfterSec,
+                        "Too many incorrect attempts. Try again in " + check.retryAfterSec + "s.");
                 return;
             }
-
-            RoomManager.RoomState room = roomManager.getRoom(roomId);
-            if (room == null || !pin.equals(room.pin)) {
-                SecurityManager.recordFailure(rateKey);
+            if (!check.ok) {
                 sendError(rawOut, 401, "Unauthorized", "Incorrect Room Code or 6-digit PIN");
                 return;
             }
 
-            SecurityManager.resetRateLimit(rateKey);
             String setCookie = buildSessionCookie(room);
 
             JSONObject json = new JSONObject();
@@ -839,8 +846,25 @@ public class LocalDropServer {
                         boolean cookieOk = room != null && cPayload != null
                                 && cPayload.roomId.equals(room.id)
                                 && cPayload.version == room.sessionVersion;
-                        boolean pinOk = room != null && !pin.isEmpty() && pin.equals(room.pin);
                         boolean localOk = room != null && isDirectLocalhost(headers, remoteIp);
+
+                        // A PIN sent over WebSocket shares the HTTP brute-force counter.
+                        // Auth without a PIN (cookie/localhost only) is not counted as a guess.
+                        boolean pinOk = false;
+                        if (!cookieOk && !localOk && !pin.isEmpty()) {
+                            SecurityManager.PinCheck check = SecurityManager.checkPin(
+                                    remoteIp, room != null ? room.id : null, room != null ? room.pin : null, pin);
+                            if (check.limited) {
+                                JSONObject limData = new JSONObject();
+                                limData.put("error", "Too many incorrect attempts. Try again in "
+                                        + check.retryAfterSec + "s.");
+                                limData.put("rateLimited", true);
+                                limData.put("retryAfterSec", check.retryAfterSec);
+                                sendWsEvent(ws, "auth_failed", limData);
+                                return;
+                            }
+                            pinOk = check.ok;
+                        }
 
                         if (cookieOk || pinOk || localOk) {
                             authorizeSocket(client, room, devName, devType);
@@ -963,7 +987,13 @@ public class LocalDropServer {
             Map<String, String> cookies,
             String remoteIp
     ) throws Exception {
-        RoomManager.RoomState room = resolveAuthorizedRoom(query, headers, cookies, remoteIp);
+        AuthResult auth = resolveAuthorizedRoom(query, headers, cookies, remoteIp);
+        if (auth.rateLimited) {
+            sendRateLimited(rawOut, auth.retryAfterSec,
+                    "Too many incorrect attempts. Try again in " + auth.retryAfterSec + "s.");
+            return null;
+        }
+        RoomManager.RoomState room = auth.room;
         if (room == null) {
             JSONObject json = new JSONObject();
             json.put("error", "Unauthorized: Valid Room & 6-Digit PIN required");
@@ -974,7 +1004,20 @@ public class LocalDropServer {
         return room;
     }
 
-    private RoomManager.RoomState resolveAuthorizedRoom(
+    /** Result of resolving room access. {@code rateLimited} = PIN attempts locked out. */
+    private static final class AuthResult {
+        final RoomManager.RoomState room;
+        final boolean rateLimited;
+        final int retryAfterSec;
+
+        AuthResult(RoomManager.RoomState room, boolean rateLimited, int retryAfterSec) {
+            this.room = room;
+            this.rateLimited = rateLimited;
+            this.retryAfterSec = retryAfterSec;
+        }
+    }
+
+    private AuthResult resolveAuthorizedRoom(
             Map<String, String> query,
             Map<String, String> headers,
             Map<String, String> cookies,
@@ -988,23 +1031,31 @@ public class LocalDropServer {
             RoomManager.RoomState room = roomManager.getRoom(payload.roomId);
             if (room != null && payload.version == room.sessionVersion
                     && (requestedRoom == null || requestedRoom.equals(room.id))) {
-                return room;
+                return new AuthResult(room, false, 0);
             }
         }
 
+        // Header PIN shares the brute-force counter with /api/auth/verify and WebSocket auth
         String headerPin = headers.get("x-session-pin");
         if (headerPin != null && !headerPin.isEmpty()) {
             RoomManager.RoomState room = roomManager.getRoom(
                     requestedRoom != null ? requestedRoom : RoomManager.DEFAULT_ROOM_ID);
-            if (room != null && headerPin.trim().equals(room.pin)) {
-                return room;
+            SecurityManager.PinCheck check = SecurityManager.checkPin(
+                    remoteIp, room != null ? room.id : null, room != null ? room.pin : null, headerPin);
+            if (check.ok) {
+                return new AuthResult(room, false, 0);
+            }
+            if (check.limited) {
+                return new AuthResult(null, true, check.retryAfterSec);
             }
         }
 
         if (isDirectLocalhost(headers, remoteIp)) {
-            return roomManager.getRoom(requestedRoom != null ? requestedRoom : RoomManager.DEFAULT_ROOM_ID);
+            RoomManager.RoomState room = roomManager.getRoom(
+                    requestedRoom != null ? requestedRoom : RoomManager.DEFAULT_ROOM_ID);
+            return new AuthResult(room, false, 0);
         }
-        return null;
+        return new AuthResult(null, false, 0);
     }
 
     private boolean isDirectLocalhost(Map<String, String> headers, String remoteIp) {
@@ -1055,6 +1106,16 @@ public class LocalDropServer {
         sendJson(rawOut, code, reason, json, null);
     }
 
+    private void sendRateLimited(OutputStream rawOut, int retryAfterSec, String message) throws Exception {
+        JSONObject json = new JSONObject();
+        json.put("success", false);
+        json.put("error", message);
+        Map<String, String> extra = new HashMap<>();
+        extra.put("Retry-After", String.valueOf(retryAfterSec));
+        sendTextResponse(rawOut, 429, "Too Many Requests", "application/json; charset=utf-8",
+                json.toString(), null, extra);
+    }
+
     private void sendTextResponse(
             OutputStream rawOut,
             int code,
@@ -1062,6 +1123,18 @@ public class LocalDropServer {
             String contentType,
             String body,
             String setCookie
+    ) throws IOException {
+        sendTextResponse(rawOut, code, reason, contentType, body, setCookie, null);
+    }
+
+    private void sendTextResponse(
+            OutputStream rawOut,
+            int code,
+            String reason,
+            String contentType,
+            String body,
+            String setCookie,
+            Map<String, String> extraHeaders
     ) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         StringBuilder sb = new StringBuilder();
@@ -1072,6 +1145,11 @@ public class LocalDropServer {
         sb.append("X-Frame-Options: DENY\r\n");
         if (setCookie != null) {
             sb.append("Set-Cookie: ").append(setCookie).append("\r\n");
+        }
+        if (extraHeaders != null) {
+            for (Map.Entry<String, String> h : extraHeaders.entrySet()) {
+                sb.append(h.getKey()).append(": ").append(h.getValue()).append("\r\n");
+            }
         }
         sb.append("Connection: close\r\n\r\n");
         rawOut.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));

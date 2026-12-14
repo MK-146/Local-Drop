@@ -20,6 +20,8 @@ public final class SecurityManager {
     public static final String COOKIE_NAME = "localdrop_session";
     private static final int MAX_ATTEMPTS = 8;
     private static final long WINDOW_MS = 5 * 60 * 1000L;
+    // Above this many buckets, expired ones are dropped on the next check (bounds memory)
+    private static final int PRUNE_THRESHOLD = 2000;
     private static final Pattern ROOM_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{3,24}$");
     private static final Pattern JSON_ROOM_PATTERN = Pattern.compile("\"roomId\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern JSON_VERSION_PATTERN = Pattern.compile("\"v\"\\s*:\\s*(\\d+)");
@@ -63,6 +65,19 @@ public final class SecurityManager {
 
         public RateCheckResult(boolean allowed, int retryAfterSec) {
             this.allowed = allowed;
+            this.retryAfterSec = retryAfterSec;
+        }
+    }
+
+    /** Outcome of a PIN check. {@code limited} means refused without looking at the PIN. */
+    public static final class PinCheck {
+        public final boolean ok;
+        public final boolean limited;
+        public final int retryAfterSec;
+
+        PinCheck(boolean ok, boolean limited, int retryAfterSec) {
+            this.ok = ok;
+            this.limited = limited;
             this.retryAfterSec = retryAfterSec;
         }
     }
@@ -171,8 +186,46 @@ public final class SecurityManager {
         }
     }
 
-    public static RateCheckResult checkRateLimit(String key) {
+    /** Constant-time PIN comparison (does not leak how many digits matched). */
+    public static boolean pinsMatch(String candidate, String actual) {
+        if (candidate == null || actual == null || actual.isEmpty()) return false;
+        try {
+            byte[] a = MessageDigest.getInstance("SHA-256").digest(candidate.trim().getBytes(StandardCharsets.UTF_8));
+            byte[] b = MessageDigest.getInstance("SHA-256").digest(actual.getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.isEqual(a, b);
+        } catch (Exception e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /**
+     * The single place a PIN is checked. Every entry point (POST /api/auth/verify,
+     * X-Session-PIN header, WebSocket auth) must call this so they share one
+     * brute-force counter per (client IP, room). See protocol/concepts.md.
+     *
+     * @param roomId    id of the existing room, or null if the room does not exist
+     * @param actualPin the room's PIN, or null if the room does not exist
+     */
+    public static synchronized PinCheck checkPin(String remoteIp, String roomId, String actualPin, String candidate) {
+        // Unknown rooms share one bucket so random room ids cannot grow the map
+        String key = "pin:" + remoteIp + ":" + (roomId != null ? roomId : "?unknown");
+        RateCheckResult limit = checkRateLimit(key);
+        if (!limit.allowed) {
+            return new PinCheck(false, true, limit.retryAfterSec);
+        }
+        if (roomId != null && pinsMatch(candidate, actualPin)) {
+            resetRateLimit(key);
+            return new PinCheck(true, false, 0);
+        }
+        recordFailure(key);
+        return new PinCheck(false, false, 0);
+    }
+
+    public static synchronized RateCheckResult checkRateLimit(String key) {
         long now = System.currentTimeMillis();
+        if (RATE_BUCKETS.size() > PRUNE_THRESHOLD) {
+            RATE_BUCKETS.values().removeIf(b -> now > b.resetAt);
+        }
         RateBucket bucket = RATE_BUCKETS.get(key);
         if (bucket == null || now > bucket.resetAt) {
             RATE_BUCKETS.put(key, new RateBucket(0, now + WINDOW_MS));
@@ -185,7 +238,7 @@ public final class SecurityManager {
         return new RateCheckResult(true, 0);
     }
 
-    public static void recordFailure(String key) {
+    public static synchronized void recordFailure(String key) {
         long now = System.currentTimeMillis();
         RateBucket bucket = RATE_BUCKETS.get(key);
         if (bucket == null || now > bucket.resetAt) {
@@ -195,7 +248,7 @@ public final class SecurityManager {
         }
     }
 
-    public static void resetRateLimit(String key) {
+    public static synchronized void resetRateLimit(String key) {
         RATE_BUCKETS.remove(key);
     }
 }

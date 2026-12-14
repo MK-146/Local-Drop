@@ -19,11 +19,15 @@ function createApp() {
   }
 
   const roomManager = new RoomManager();
-  const wsHub = setupWebSockets(server, roomManager);
   const rateLimiter = new RateLimiter({
     maxAttempts: config.pinRateLimitMax,
     windowMs: config.pinRateLimitWindowMs
   });
+  const roomCreateLimiter = new RateLimiter({
+    maxAttempts: config.roomCreateRateLimitMax,
+    windowMs: config.roomCreateRateLimitWindowMs
+  });
+  const wsHub = setupWebSockets(server, roomManager, { rateLimiter });
 
   // Security headers & parsers
   app.use(securityHeaders);
@@ -31,7 +35,7 @@ function createApp() {
   app.use(express.static(config.publicDir));
 
   // API & Health Routes
-  app.use(createRouter({ roomManager, wsHub, rateLimiter }));
+  app.use(createRouter({ roomManager, wsHub, rateLimiter, roomCreateLimiter }));
 
   // Clean shareable room URL fallback (/r/:roomId)
   app.get('/r/:roomId', (req, res) => {
@@ -62,7 +66,7 @@ function createApp() {
 
   // Background TTL & rate-limiter cleanup job
   const cleanupTimer = startCleanupJob(roomManager, {
-    rateLimiter,
+    rateLimiters: [rateLimiter, roomCreateLimiter],
     onFileExpired: (roomId, name) => {
       wsHub.broadcastToRoom(roomId, 'file_deleted', { name });
     }

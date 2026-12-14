@@ -14,6 +14,7 @@ const {
   clearSessionCookie,
   isDirectLocalhost,
   getClientIp,
+  checkPinWithRateLimit,
   isValidRoomId,
   sanitizeFilename,
   getSafeInlineMime,
@@ -55,7 +56,7 @@ function buildPublicOrigin(req) {
   return `${proto}://${host}`;
 }
 
-function createRouter({ roomManager, wsHub, rateLimiter }) {
+function createRouter({ roomManager, wsHub, rateLimiter, roomCreateLimiter }) {
   const router = express.Router();
   const upload = createUploadMiddleware();
 
@@ -79,13 +80,18 @@ function createRouter({ roomManager, wsHub, rateLimiter }) {
       }
     }
 
-    // 2. Check explicit header PIN (only header, never query string in production)
+    // 2. Check explicit header PIN (only header, never query string in production).
+    // Shares the same brute-force bucket as /api/auth/verify and WebSocket auth.
     const headerPin = req.headers['x-session-pin'];
     if (headerPin) {
       const targetId = requestedRoomId || (!config.publicMode ? DEFAULT_ROOM_ID : null);
       const room = roomManager.getRoom(targetId);
-      if (room && headerPin.toString().trim() === room.pin) {
+      const check = checkPinWithRateLimit(rateLimiter, getClientIp(req), room, targetId, headerPin);
+      if (check.ok) {
         return { authorized: true, room, via: 'header' };
+      }
+      if (check.limited) {
+        return { authorized: false, room: null, rateLimited: true, retryAfterSec: check.retryAfterSec };
       }
     }
 
@@ -103,6 +109,12 @@ function createRouter({ roomManager, wsHub, rateLimiter }) {
 
   function requireRoomAuth(req, res, next) {
     const result = resolveAuthorizedRoom(req);
+    if (result.rateLimited) {
+      res.setHeader('Retry-After', String(result.retryAfterSec));
+      return res.status(429).json({
+        error: `Too many incorrect attempts. Try again in ${result.retryAfterSec}s.`
+      });
+    }
     if (!result.authorized || !result.room) {
       return res.status(401).json({
         error: 'Unauthorized: Valid Room & 6-Digit PIN required',
@@ -145,13 +157,14 @@ function createRouter({ roomManager, wsHub, rateLimiter }) {
   // Create a brand new isolated room (works both on Offline LAN for Phone-to-Phone and Public Cloud)
   router.post('/api/rooms', (req, res) => {
     const ip = getClientIp(req);
-    const limitCheck = rateLimiter.check(`create:${ip}`);
+    const limitCheck = roomCreateLimiter.check(`create:${ip}`);
     if (!limitCheck.allowed) {
+      res.setHeader('Retry-After', String(limitCheck.retryAfterSec));
       return res.status(429).json({
         error: `Too many rooms created. Try again in ${limitCheck.retryAfterSec}s.`
       });
     }
-    rateLimiter.recordFailure(`create:${ip}`);
+    roomCreateLimiter.recordFailure(`create:${ip}`);
 
     const roomName = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 40) : undefined;
     const room = roomManager.createRoom({ name: roomName });
@@ -176,23 +189,19 @@ function createRouter({ roomManager, wsHub, rateLimiter }) {
       return res.status(400).json({ success: false, error: 'Invalid Room Code format' });
     }
 
-    const ip = getClientIp(req);
-    const rateKey = `pin:${ip}:${targetRoomId}`;
-    const limit = rateLimiter.check(rateKey);
-    if (!limit.allowed) {
+    const room = roomManager.getRoom(targetRoomId);
+    const check = checkPinWithRateLimit(rateLimiter, getClientIp(req), room, targetRoomId, pin);
+    if (check.limited) {
+      res.setHeader('Retry-After', String(check.retryAfterSec));
       return res.status(429).json({
         success: false,
-        error: `Too many incorrect attempts. Try again in ${limit.retryAfterSec}s.`
+        error: `Too many incorrect attempts. Try again in ${check.retryAfterSec}s.`
       });
     }
-
-    const room = roomManager.getRoom(targetRoomId);
-    if (!room || !pin || pin.toString().trim() !== room.pin) {
-      rateLimiter.recordFailure(rateKey);
+    if (!check.ok) {
       return res.status(401).json({ success: false, error: 'Incorrect Room Code or 6-digit PIN' });
     }
 
-    rateLimiter.reset(rateKey);
     roomManager.touchRoom(room);
     setSessionCookie(res, req, room.id, room.sessionVersion);
 

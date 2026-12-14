@@ -54,6 +54,16 @@ const config = {
   pinRateLimitMax: parseIntOr(process.env.PIN_RATE_LIMIT_MAX, 8),
   pinRateLimitWindowMs: parseIntOr(process.env.PIN_RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000),
 
+  // Rate limiting for room creation (separate bucket from PIN guesses)
+  roomCreateRateLimitMax: parseIntOr(
+    process.env.ROOM_CREATE_RATE_LIMIT_MAX,
+    parseIntOr(process.env.PIN_RATE_LIMIT_MAX, 8)
+  ),
+  roomCreateRateLimitWindowMs: parseIntOr(
+    process.env.ROOM_CREATE_RATE_LIMIT_WINDOW_MS,
+    parseIntOr(process.env.PIN_RATE_LIMIT_WINDOW_MS, 5 * 60 * 1000)
+  ),
+
   cookieName: 'localdrop_session'
 };
 

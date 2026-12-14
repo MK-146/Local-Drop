@@ -245,11 +245,11 @@ function listRoomFiles(room) {
 }
 
 // Background TTL cleanup for files & idle public rooms
-function startCleanupJob(roomManager, { onFileExpired, onRoomExpired, rateLimiter }) {
+function startCleanupJob(roomManager, { onFileExpired, onRoomExpired, rateLimiters = [] }) {
   const intervalMs = 60 * 1000;
   const timer = setInterval(() => {
     const now = Date.now();
-    if (rateLimiter) rateLimiter.prune();
+    for (const limiter of rateLimiters) limiter.prune();
 
     for (const room of roomManager.getAllRooms()) {
       // Remove expired files if TTL is configured

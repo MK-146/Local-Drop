@@ -1,0 +1,18 @@
+{
+  "name": "localdrop-contract-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Black-box protocol tests that run against any LocalDrop server by URL",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"specs/*.test.js\"",
+    "test:legacy-node": "node run-legacy-node.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.1"
+  }
+}

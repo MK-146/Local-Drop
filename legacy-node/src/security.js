@@ -128,7 +128,42 @@ function getClientIp(req) {
   if (config.trustProxy > 0 && req.ip) {
     return req.ip;
   }
-  return (req.socket && req.socket.remoteAddress) || 'unknown';
+  const socketIp = (req.socket && req.socket.remoteAddress) || 'unknown';
+  // Raw Node requests (e.g. WebSocket upgrades) have no req.ip: mirror Express "trust proxy N hops"
+  if (config.trustProxy > 0 && req.headers && req.headers['x-forwarded-for']) {
+    const chain = String(req.headers['x-forwarded-for'])
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    chain.push(socketIp);
+    return chain[Math.max(0, chain.length - 1 - config.trustProxy)];
+  }
+  return socketIp;
+}
+
+// Constant-time PIN comparison (avoids leaking how many leading digits matched)
+function pinsMatch(candidate, actual) {
+  if (candidate === undefined || candidate === null || !actual) return false;
+  const a = crypto.createHash('sha256').update(String(candidate).trim()).digest();
+  const b = crypto.createHash('sha256').update(String(actual)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Single place that checks a PIN for a room with brute-force protection.
+// Returns { ok, limited, retryAfterSec }. Every PIN entry point (HTTP verify,
+// X-Session-PIN header, WebSocket auth) must go through this.
+function checkPinWithRateLimit(rateLimiter, ip, room, roomId, pin) {
+  const key = `pin:${ip}:${room ? room.id : roomId}`;
+  const limit = rateLimiter.check(key);
+  if (!limit.allowed) {
+    return { ok: false, limited: true, retryAfterSec: limit.retryAfterSec };
+  }
+  if (room && pinsMatch(pin, room.pin)) {
+    rateLimiter.reset(key);
+    return { ok: true, limited: false };
+  }
+  rateLimiter.recordFailure(key);
+  return { ok: false, limited: false };
 }
 
 function isValidRoomId(roomId) {
@@ -218,6 +253,8 @@ module.exports = {
   clearSessionCookie,
   isDirectLocalhost,
   getClientIp,
+  pinsMatch,
+  checkPinWithRateLimit,
   isValidRoomId,
   sanitizeFilename,
   getSafeInlineMime,

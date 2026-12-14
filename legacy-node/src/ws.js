@@ -2,7 +2,13 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const config = require('./config');
 const { DEFAULT_ROOM_ID } = require('./rooms');
-const { parseCookies, verifySessionToken, isDirectLocalhost } = require('./security');
+const {
+  parseCookies,
+  verifySessionToken,
+  isDirectLocalhost,
+  getClientIp,
+  checkPinWithRateLimit
+} = require('./security');
 
 function isAllowedWsOrigin(req) {
   const origin = req.headers.origin;
@@ -44,7 +50,11 @@ function isAllowedWsOrigin(req) {
   return allowedHosts.has(originUrl.host.toLowerCase());
 }
 
-function setupWebSockets(server, roomManager) {
+function setupWebSockets(server, roomManager, { rateLimiter } = {}) {
+  if (!rateLimiter) {
+    throw new Error('setupWebSockets requires a rateLimiter for PIN brute-force protection');
+  }
+
   const wss = new WebSocketServer({
     server,
     verifyClient: (info, cb) => {
@@ -171,8 +181,25 @@ function setupWebSockets(server, roomManager) {
           const payload = verifySessionToken(cookies[config.cookieName]);
 
           const cookieMatches = Boolean(room && payload && payload.roomId === room.id && payload.v === room.sessionVersion);
-          const pinMatches = Boolean(room && pin && pin.toString().trim() === room.pin);
           const localTrust = Boolean(room && isDirectLocalhost(req));
+
+          // A PIN sent over WebSocket shares the HTTP brute-force bucket
+          let pinMatches = false;
+          if (!cookieMatches && !localTrust && pin !== undefined && pin !== null && pin !== '') {
+            const check = checkPinWithRateLimit(rateLimiter, getClientIp(req), room, targetRoomId, pin);
+            if (check.limited) {
+              ws.send(JSON.stringify({
+                event: 'auth_failed',
+                data: {
+                  error: `Too many incorrect attempts. Try again in ${check.retryAfterSec}s.`,
+                  rateLimited: true,
+                  retryAfterSec: check.retryAfterSec
+                }
+              }));
+              return;
+            }
+            pinMatches = check.ok;
+          }
 
           if (cookieMatches || pinMatches || localTrust) {
             authorizeSocket(ws, room, { deviceName, deviceType });

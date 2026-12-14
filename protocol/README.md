@@ -1,6 +1,20 @@
 # protocol
 
-Single source of truth for the LocalDrop HTTP API and WebSocket events
-(planned: OpenAPI + JSON Schema). Every server and client in this repo follows it.
+The rulebook every LocalDrop server and client follows. If code and this folder disagree, this folder wins (or gets fixed in the same change).
 
-Status: not started. Current behaviour is defined by `../legacy-node/src/routes.js` and `../legacy-node/src/ws.js`.
+| File | Covers |
+| --- | --- |
+| [concepts.md](concepts.md) | Host / join, rooms, devices, auth methods, modes, limits |
+| [http-api.md](http-api.md) | Every HTTP endpoint: request, response, status codes |
+| [websocket.md](websocket.md) | Live connection: messages client to server and server to client |
+| [planned.md](planned.md) | Agreed next additions (targeted send, discovery). Not implemented yet |
+
+Protocol version: **1.0** (matches `legacy-node/` at the time of writing).
+
+Conformance is checked by [`../tests/contract/`](../tests/contract/), which runs against any server URL.
+
+## Change rules
+
+- Adding a field to a response or a new event: minor version bump. Clients must ignore unknown fields and events.
+- Removing or renaming anything, or changing a status code: major version bump.
+- Every change here comes with a contract test change in the same commit.

@@ -608,6 +608,7 @@ async function fetchServerInfo() {
     } else {
       el.openFolderBtn.style.display = 'inline-flex';
     }
+    renderFiles();
 
     if (data.devices) {
       state.devices = data.devices;
@@ -771,6 +772,26 @@ async function fetchFiles() {
   }
 }
 
+// The host PC already has every file on disk, so it gets "Show in folder" instead of download buttons
+function isHostDevice() {
+  const info = state.serverInfo;
+  return Boolean(info && info.isLocalHostClient && !info.publicMode);
+}
+
+async function openHostFolder() {
+  try {
+    const res = await authFetch('/api/open-folder', { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+      showToast('Opening folder...', 'info');
+    } else {
+      showToast(data.error || 'Failed to open folder', 'error');
+    }
+  } catch (e) {
+    showToast('Could not open folder', 'error');
+  }
+}
+
 function renderFiles() {
   const query = el.fileSearchInput.value.toLowerCase().trim();
   const filtered = state.files.filter((f) => f.name.toLowerCase().includes(query));
@@ -781,6 +802,7 @@ function renderFiles() {
   }
   if (el.downloadAllBtn) {
     el.downloadAllBtn.disabled = filtered.length === 0;
+    el.downloadAllBtn.style.display = isHostDevice() ? 'none' : '';
   }
 
   if (filtered.length === 0) {
@@ -828,10 +850,17 @@ function renderFiles() {
             Preview
           </button>
         ` : ''}
-        <a href="${file.url}" class="btn btn-primary btn-sm" download="${escapeHtml(file.name)}">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Save
-        </a>
+        ${isHostDevice() ? `
+          <button class="btn btn-primary btn-sm show-folder-btn" title="Already saved on this PC">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            Show in folder
+          </button>
+        ` : `
+          <a href="${file.url}" class="btn btn-primary btn-sm" download="${escapeHtml(file.name)}">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Save
+          </a>
+        `}
         <button class="btn btn-ghost btn-sm delete-btn" title="Delete file" data-name="${escapeHtml(file.name)}">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
         </button>
@@ -841,6 +870,11 @@ function renderFiles() {
     const previewBtn = card.querySelector('.preview-btn');
     if (previewBtn) {
       previewBtn.addEventListener('click', () => openPreviewModal(file));
+    }
+
+    const showFolderBtn = card.querySelector('.show-folder-btn');
+    if (showFolderBtn) {
+      showFolderBtn.addEventListener('click', openHostFolder);
     }
 
     const deleteBtn = card.querySelector('.delete-btn');
@@ -910,6 +944,7 @@ function openPreviewModal(file) {
   el.previewModalTitle.textContent = file.name;
   el.previewDownloadBtn.href = file.url;
   el.previewDownloadBtn.setAttribute('download', file.name);
+  el.previewDownloadBtn.style.display = isHostDevice() ? 'none' : '';
 
   el.previewModalBody.innerHTML = '';
   const separator = file.url.includes('?') ? '&' : '?';
@@ -1087,19 +1122,7 @@ function initEventListeners() {
     });
   });
 
-  el.openFolderBtn.addEventListener('click', async () => {
-    try {
-      const res = await authFetch('/api/open-folder', { method: 'POST' });
-      const data = await res.json();
-      if (data.success) {
-        showToast('Opening folder on Windows...', 'info');
-      } else {
-        showToast(data.error || 'Failed to open folder', 'error');
-      }
-    } catch (e) {
-      showToast('Could not open folder', 'error');
-    }
-  });
+  el.openFolderBtn.addEventListener('click', openHostFolder);
 
   el.toggleQrCollapse.addEventListener('click', () => {
     const isHidden = el.qrContainer.style.display === 'none';

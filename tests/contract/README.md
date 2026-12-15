@@ -15,6 +15,14 @@ npm run test:legacy-node
 
 This starts `../../legacy-node/server.js` as a separate process with the test profile, runs every spec, then stops it.
 
+## Run against the Rust server
+
+```powershell
+cargo build -p localdrop-server   # from the repo root
+cd tests/contract
+npm run test:rust
+```
+
 ## Run against any other server
 
 Start the server with the **test profile** below, then:

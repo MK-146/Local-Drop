@@ -7,12 +7,12 @@ This is a monorepo. Each top-level folder builds and ships on its own, and depen
 | Folder | What | Status |
 | --- | --- | --- |
 | [`protocol/`](protocol/) | HTTP + WebSocket API spec | v1.0 written |
-| [`core/`](core/) | Rust server library, headless server, Android bindings | planned |
+| [`core/`](core/) | Rust server library, headless server, Android bindings | server + library working (46/46 contract tests); Android bindings planned |
 | [`web-ui/`](web-ui/) | Shared browser front-end | working |
 | [`desktop/`](desktop/) | Tauri desktop app | planned |
 | [`android/`](android/) | Android app (host + client) | working prototype (Java) |
 | [`website/`](website/) | Landing page and downloads | planned |
-| [`tests/contract/`](tests/contract/) | API tests run against any server | 46 passing on legacy-node |
+| [`tests/contract/`](tests/contract/) | API tests run against any server | 46 passing on legacy-node and Rust |
 | [`legacy-node/`](legacy-node/) | Original Node.js server, reference until `core/` is ready | working |
 
 ## Run the current version

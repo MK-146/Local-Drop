@@ -1,6 +1,7 @@
-// Starts the legacy Node server as a separate process with the test profile,
+// Starts a LocalDrop server as a separate process with the test profile,
 // runs the contract suite against it, then stops it.
-// Uses only the server's command line and env vars: no imports from its code.
+// Usage: node run-server.js legacy-node | rust
+// Uses only each server's command line and env vars: no imports from its code.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -8,7 +9,23 @@ const path = require('node:path');
 const http = require('node:http');
 
 const PORT = Number(process.env.CONTRACT_PORT || 5099);
-const serverEntry = path.resolve(__dirname, '..', '..', 'legacy-node', 'server.js');
+const repoRoot = path.resolve(__dirname, '..', '..');
+const exe = process.platform === 'win32' ? '.exe' : '';
+const SERVERS = {
+  'legacy-node': { cmd: process.execPath, args: [path.join(repoRoot, 'legacy-node', 'server.js')] },
+  // Build first: cargo build -p localdrop-server
+  rust: { cmd: path.join(repoRoot, 'target', 'debug', `localdrop-server${exe}`), args: [] }
+};
+const target = process.argv[2] || 'legacy-node';
+const server = SERVERS[target];
+if (!server) {
+  console.error(`Unknown server "${target}". Use one of: ${Object.keys(SERVERS).join(', ')}`);
+  process.exit(2);
+}
+if (!fs.existsSync(server.cmd)) {
+  console.error(`${server.cmd} not found. For rust, run: cargo build -p localdrop-server`);
+  process.exit(2);
+}
 const receivedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'localdrop-contract-'));
 
 // The test profile every server must be started with (see README.md)
@@ -23,7 +40,8 @@ const TEST_PROFILE = {
   MAX_TOTAL_STORAGE_MB: '0',
   MAX_FILES_PER_UPLOAD: '50',
   FILE_TTL_MINUTES: '0',
-  RECEIVED_DIR: receivedDir
+  RECEIVED_DIR: receivedDir,
+  WEB_UI_DIR: path.join(repoRoot, 'web-ui')
 };
 
 function waitForHealth(deadline) {
@@ -45,7 +63,7 @@ function waitForHealth(deadline) {
 }
 
 async function main() {
-  const server = spawn(process.execPath, [serverEntry], {
+  const child = spawn(server.cmd, server.args, {
     env: { ...process.env, ...TEST_PROFILE },
     stdio: ['ignore', 'ignore', 'inherit']
   });
@@ -61,7 +79,7 @@ async function main() {
       tests.on('exit', (code) => resolve(code ?? 1));
     });
   } finally {
-    server.kill();
+    child.kill();
     fs.rmSync(receivedDir, { recursive: true, force: true });
   }
   process.exit(exitCode);

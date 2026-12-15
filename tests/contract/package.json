@@ -10,7 +10,8 @@
   },
   "scripts": {
     "test": "node --test --test-concurrency=1 \"specs/*.test.js\"",
-    "test:legacy-node": "node run-legacy-node.js"
+    "test:legacy-node": "node run-server.js legacy-node",
+    "test:rust": "node run-server.js rust"
   },
   "dependencies": {
     "ws": "^8.23.1"

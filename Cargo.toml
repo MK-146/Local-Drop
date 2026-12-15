@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "core/localdrop-core",
     "core/localdrop-server",
+    "desktop/src-tauri",
 ]
 
 [workspace.package]

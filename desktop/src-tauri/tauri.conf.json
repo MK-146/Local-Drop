@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "LocalDrop",
+  "version": "0.1.0",
+  "identifier": "com.localdrop.desktop",
+  "build": {
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png", "icons/icon.ico"],
+    "resources": {
+      "../../web-ui/index.html": "web-ui/index.html",
+      "../../web-ui/app.js": "web-ui/app.js",
+      "../../web-ui/style.css": "web-ui/style.css"
+    }
+  }
+}

@@ -1,0 +1,72 @@
+# Push a tag such as v1.0.0 to build both apps and put them in a DRAFT release.
+# Check the draft, then publish it by hand: the website links to the newest published release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must match the version of both apps
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -qx "version = \"$v\"" Cargo.toml || { echo "Cargo.toml is not at $v"; exit 1; }
+          grep -q "versionName = \"$v\"" android/app/build.gradle.kts || { echo "The Android app is not at $v"; exit 1; }
+
+  test:
+    needs: versions
+    uses: ./.github/workflows/ci.yml
+
+  android:
+    needs: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: |
+            17
+            21
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Signing key
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] || { echo "::error::Add the ANDROID_KEYSTORE_BASE64 secret (see android/README.md)"; exit 1; }
+          echo "$KEYSTORE_BASE64" | base64 -d > android/release.jks
+      - run: ./gradlew :app:assembleRelease
+        working-directory: android
+        env:
+          LOCALDROP_STOREFILE: release.jks
+          LOCALDROP_STOREPASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          LOCALDROP_KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          LOCALDROP_KEYPASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - run: cp android/app/build/outputs/apk/release/localdrop-release.apk localdrop.apk
+      - uses: actions/upload-artifact@v7
+        with: { name: android-apk, path: localdrop.apk, if-no-files-found: error }
+
+  publish:
+    needs: [test, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with: { path: files, merge-multiple: true }
+      - run: |
+          cd files
+          mv *-setup.exe LocalDrop-Setup.exe
+          sha256sum LocalDrop-Setup.exe localdrop.apk > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "LocalDrop $GITHUB_REF_NAME" LocalDrop-Setup.exe localdrop.apk SHA256SUMS.txt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

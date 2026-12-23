@@ -122,6 +122,7 @@ public class LocalDropService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
+    private volatile boolean uiVisible = false;
     private List<String> lastIps = Collections.emptyList();
 
     private FileStore fileStore;
@@ -269,7 +270,8 @@ public class LocalDropService extends Service {
             fileExecutor.execute(() -> {
                 try {
                     PhoneFiles.copyToDownloads(this, file);
-                    toast("Received " + file.getName() + ". Saved in Downloads/LocalDrop.");
+                    // On screen the file list shows it already
+                    if (!uiVisible) toast("Received " + file.getName() + ". Saved in Downloads/LocalDrop.");
                 } catch (IOException | RuntimeException e) {
                     toast("Received " + file.getName() + ", but it could not be saved to Downloads. Open it from the LocalDrop list.");
                 }
@@ -363,6 +365,10 @@ public class LocalDropService extends Service {
         room.clipboard.clear();
         server.notifyClipboardCleared(room.id);
         refreshState();
+    }
+
+    public void setUiVisible(boolean visible) {
+        uiVisible = visible;
     }
 
     /** Rebuilds the state in the background; several calls in a row make one rebuild. */

@@ -1,471 +1,410 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
-    android:fillViewport="true"
-    android:fitsSystemWindows="true">
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:padding="18dp">
+        android:layout_height="64dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="20dp">
 
-        <!-- Modern Top Header -->
+        <ImageView
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/bg_logo"
+            android:importantForAccessibility="no"
+            android:padding="6dp"
+            android:src="@drawable/ic_notification" />
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/app_name"
+            android:textColor="@color/text_primary"
+            android:textSize="20sp" />
+
+        <TextView
+            android:id="@+id/tvDevices"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            app:drawableStartCompat="@drawable/dot"
+            android:drawablePadding="8dp"
+            android:gravity="center_vertical"
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:paddingHorizontal="20dp"
+        android:paddingBottom="24dp"
+        android:scrollbars="none">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingTop="4dp"
-            android:paddingBottom="16dp">
+            android:orientation="vertical">
 
-            <TextView
-                android:layout_width="42dp"
-                android:layout_height="42dp"
-                android:layout_marginEnd="12dp"
-                android:background="@drawable/bg_pill_accent"
-                android:gravity="center"
-                android:text="⚡"
-                android:textSize="20sp" />
-
+            <!-- Not sharing -->
             <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="LocalDrop"
-                    android:textColor="@color/text_primary"
-                    android:textSize="22sp"
-                    android:textStyle="bold" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Send files without internet"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/statusBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:background="@drawable/bg_pill_stopped"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="6dp"
-                android:text="● Stopped"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <!-- Primary Control Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/card_border"
-            app:strokeWidth="1dp">
-
-            <LinearLayout
+                android:id="@+id/idlePanel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingTop="20dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="sans-serif-medium"
+                    android:text="Send files without internet"
+                    android:textColor="@color/text_primary"
+                    android:textSize="30sp" />
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="24dp"
+                    android:text="Between phones and PCs, over Wi-Fi or a hotspot."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="16sp" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnToggleServer"
+                    android:id="@+id/btnStart"
+                    style="@style/LD.Button"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:text="Share from this phone"
-                    android:textAllCaps="false"
-                    android:textColor="@color/white"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/accent_blue"
-                    app:cornerRadius="14dp" />
+                    android:layout_height="56dp"
+                    android:text="Share from this phone" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnJoin"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/LD.Button.Quiet"
                     android:layout_width="match_parent"
-                    android:layout_height="52dp"
-                    android:layout_marginTop="8dp"
+                    android:layout_height="56dp"
+                    android:layout_marginTop="12dp"
                     android:text="Connect to a PC or phone"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    app:cornerRadius="14dp"
-                    app:strokeColor="@color/card_border" />
-
-                <!-- Idle Guide shown when stopped -->
-                <LinearLayout
-                    android:id="@+id/idleGuideBox"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="6dp"
-                        android:text="Quick Offline Setup (No Internet Required)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:lineSpacingExtra="4dp"
-                        android:text="1. Join the same Wi-Fi, or turn ON Mobile Hotspot on this phone (Mobile Data can be OFF)\n2. Tap Share from this phone above\n3. Scan the QR code from the other phone (Android or iPhone)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12.5sp" />
-                </LinearLayout>
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- Live Transfer Progress Card (Visible while Sending or Receiving) -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/transferCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            android:visibility="gone"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/accent_blue"
-            app:strokeWidth="1.5dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:id="@+id/tvTransferTitle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:ellipsize="middle"
-                        android:singleLine="true"
-                        android:text="↓ Receiving file.jpg..."
-                        android:textColor="@color/text_primary"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvTransferPercent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="0%"
-                        android:textColor="@color/accent_blue"
-                        android:textSize="14sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <ProgressBar
-                    android:id="@+id/transferProgressBar"
-                    style="?android:attr/progressBarStyleHorizontal"
-                    android:layout_width="match_parent"
-                    android:layout_height="8dp"
-                    android:layout_marginVertical="10dp"
-                    android:max="100"
-                    android:progress="0"
-                    android:progressTint="@color/accent_blue" />
+                    android:textSize="16sp" />
 
                 <TextView
-                    android:id="@+id/tvTransferStats"
-                    android:layout_width="wrap_content"
+                    style="@style/LD.Section"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="0 MB / 0 MB"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- QR Code & Pairing Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/qrCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            android:visibility="gone"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/card_border"
-            app:strokeWidth="1dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
-                android:orientation="vertical"
-                android:padding="18dp">
+                    android:layout_marginTop="36dp"
+                    android:text="How it works" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="14dp"
+                        android:background="@drawable/bg_step"
+                        android:gravity="center"
+                        android:text="1"
+                        android:textColor="@color/accent_text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Pair another device"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Put both devices on the same Wi-Fi. No Wi-Fi? Turn on Mobile Hotspot on this phone and join it from the other one."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="15sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="14dp"
+                        android:background="@drawable/bg_step"
+                        android:gravity="center"
+                        android:text="2"
+                        android:textColor="@color/accent_text"
+                        android:textSize="14sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tvDevicesPill"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_pill_running"
-                        android:paddingHorizontal="10dp"
-                        android:paddingVertical="4dp"
-                        android:text="0 Connected"
-                        android:textColor="@color/success_green"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        android:layout_weight="1"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Tap Share from this phone."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="15sp" />
                 </LinearLayout>
 
-                <FrameLayout
-                    android:layout_width="210dp"
-                    android:layout_height="210dp"
-                    android:layout_marginVertical="14dp"
-                    android:background="@drawable/bg_qr_frame"
-                    android:padding="10dp">
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="16dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginEnd="14dp"
+                        android:background="@drawable/bg_step"
+                        android:gravity="center"
+                        android:text="3"
+                        android:textColor="@color/accent_text"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:lineSpacingExtra="2dp"
+                        android:text="Scan the QR code with the other device. An iPhone or PC needs no app."
+                        android:textColor="@color/text_secondary"
+                        android:textSize="15sp" />
+                </LinearLayout>
+
+            </LinearLayout>
+
+            <!-- Sharing: how others join -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/qrCard"
+                style="@style/LD.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingTop="24dp"
+                    android:paddingBottom="8dp">
+
+                    <TextView
+                        style="@style/LD.Section"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="Scan to connect" />
+
+                    <TextView
+                        style="@style/LD.Label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:text="Use the camera of the other phone"
+                        android:textSize="14sp" />
 
                     <ImageView
                         android:id="@+id/ivQrCode"
+                        android:layout_width="224dp"
+                        android:layout_height="224dp"
+                        android:layout_marginVertical="20dp"
+                        android:background="@drawable/bg_qr_frame"
+                        android:contentDescription="QR code to connect another device"
+                        android:padding="10dp" />
+
+                    <View
                         android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:contentDescription="QR Code" />
-                </FrameLayout>
+                        android:layout_height="1dp"
+                        android:background="@color/card_border" />
 
-                <TextView
-                    android:id="@+id/tvPinDisplay"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_pill_accent"
-                    android:fontFamily="monospace"
-                    android:letterSpacing="0.16"
-                    android:paddingHorizontal="18dp"
-                    android:paddingVertical="6dp"
-                    android:text="PIN: ------"
-                    android:textColor="@color/accent_blue"
-                    android:textSize="20sp"
-                    android:textStyle="bold" />
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="68dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="8dp">
 
-                <TextView
-                    android:id="@+id/tvUrlDisplay"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:fontFamily="monospace"
-                    android:gravity="center"
-                    android:text="http://192.168.43.1:5050"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp" />
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/btnSwitchIp"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_pill_stopped"
-                    android:paddingHorizontal="12dp"
-                    android:paddingVertical="4dp"
-                    android:text="Network: wlan0 · Tap to switch IP"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
+                            <TextView
+                                style="@style/LD.Label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="PIN" />
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
-                    android:orientation="horizontal">
+                            <TextView
+                                android:id="@+id/tvPin"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="sans-serif-medium"
+                                android:fontFeatureSettings="tnum"
+                                android:letterSpacing="0.06"
+                                android:textColor="@color/text_primary"
+                                android:textSize="24sp" />
+                        </LinearLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnCopyLink"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_marginEnd="6dp"
-                        android:layout_weight="1"
-                        android:text="Copy Link"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        app:cornerRadius="12dp"
-                        app:strokeColor="@color/card_border" />
+                        <ImageButton
+                            android:id="@+id/btnRegenPin"
+                            style="@style/LD.IconButton"
+                            android:contentDescription="New PIN"
+                            android:src="@drawable/ic_refresh" />
+                    </LinearLayout>
 
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnRegenPin"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_marginStart="6dp"
-                        android:layout_weight="1"
-                        android:text="New PIN"
-                        android:textAllCaps="false"
-                        android:textColor="@color/text_primary"
-                        app:cornerRadius="12dp"
-                        app:strokeColor="@color/card_border" />
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginHorizontal="20dp"
+                        android:background="@color/card_border" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="68dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingStart="20dp"
+                        android:paddingEnd="8dp">
+
+                        <LinearLayout
+                            android:id="@+id/btnSwitchIp"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center_vertical"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvAddressLabel"
+                                style="@style/LD.Label"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Address" />
+
+                            <TextView
+                                android:id="@+id/tvAddress"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
+                                android:singleLine="true"
+                                android:textColor="@color/text_primary"
+                                android:textSize="16sp" />
+                        </LinearLayout>
+
+                        <ImageButton
+                            android:id="@+id/btnCopyLink"
+                            style="@style/LD.IconButton"
+                            android:contentDescription="Copy link"
+                            android:src="@drawable/ic_copy" />
+                    </LinearLayout>
                 </LinearLayout>
-
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- Send & Quick Actions Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/actionsCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            android:visibility="gone"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/card_border"
-            app:strokeWidth="1dp">
+            </com.google.android.material.card.MaterialCardView>
 
             <LinearLayout
+                android:id="@+id/actionsRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginTop="12dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnPickFiles"
-                    android:layout_width="match_parent"
-                    android:layout_height="50dp"
-                    android:layout_marginBottom="10dp"
-                    android:text="+ Send Photos / Videos / Files"
-                    android:textAllCaps="false"
-                    android:textColor="@color/white"
-                    android:textSize="15sp"
-                    android:textStyle="bold"
-                    app:backgroundTint="@color/success_green"
-                    app:cornerRadius="14dp" />
+                    android:id="@+id/btnJoinOther"
+                    style="@style/LD.Button.Quiet"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:paddingHorizontal="8dp"
+                    android:text="Join other device"
+                    app:backgroundTint="@color/card_dark"
+                    app:icon="@drawable/ic_connect"
+                    app:iconSize="20dp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnOpenBrowser"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="44dp"
-                    android:text="Open in Browser"
-                    android:textAllCaps="false"
-                    android:textColor="@color/text_primary"
-                    app:backgroundTint="@color/surface_dark"
-                    app:cornerRadius="12dp" />
-
+                    style="@style/LD.Button.Quiet"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:paddingHorizontal="8dp"
+                    android:text="Open in browser"
+                    app:backgroundTint="@color/card_dark"
+                    app:icon="@drawable/ic_open"
+                    app:iconSize="20dp" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
 
-        <!-- Shared & Received Files Card (Always visible when files exist or running) -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/filesCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/card_border"
-            app:strokeWidth="1dp">
-
+            <!-- Files -->
             <LinearLayout
+                android:id="@+id/filesPanel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingTop="32dp">
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/tvFilesHeader"
+                    style="@style/LD.Section"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:text="Files" />
 
-                    <TextView
-                        android:id="@+id/tvFilesHeader"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="Sent &amp; Received Files (0)"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Downloads/LocalDrop"
-                        android:textColor="@color/text_muted"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <!-- Filter Chips -->
-                <LinearLayout
+                <TextView
+                    style="@style/LD.Label"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
-                    android:layout_marginBottom="12dp"
-                    android:orientation="horizontal">
+                    android:layout_marginTop="2dp"
+                    android:text="Received files are saved in Downloads/LocalDrop" />
+
+                <LinearLayout
+                    android:id="@+id/filterTabs"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:background="@drawable/bg_field"
+                    android:orientation="horizontal"
+                    android:padding="4dp">
 
                     <TextView
                         android:id="@+id/filterAll"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/bg_pill_accent"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="5dp"
-                        android:text="All"
-                        android:textColor="@color/accent_blue"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        style="@style/LD.Tab"
+                        android:text="All" />
 
                     <TextView
                         android:id="@+id/filterReceived"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="8dp"
-                        android:background="@drawable/bg_pill_stopped"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="5dp"
-                        android:text="↓ Received"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        style="@style/LD.Tab"
+                        android:text="Received" />
 
                     <TextView
                         android:id="@+id/filterSent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:background="@drawable/bg_pill_stopped"
-                        android:paddingHorizontal="12dp"
-                        android:paddingVertical="5dp"
-                        android:text="↑ Sent"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        style="@style/LD.Tab"
+                        android:text="Sent" />
                 </LinearLayout>
 
                 <TextView
@@ -473,102 +412,173 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center"
-                    android:paddingVertical="18dp"
-                    android:text="No files yet. Tap '+ Send Photos / Videos / Files' or send from the other device."
+                    android:paddingVertical="28dp"
+                    android:text="No files yet"
                     android:textColor="@color/text_muted"
-                    android:textSize="12.5sp" />
+                    android:textSize="15sp" />
 
                 <LinearLayout
                     android:id="@+id/filesListContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
                     android:orientation="vertical" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
 
-        <!-- Quick Shared Clipboard Card -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/clipboardCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:visibility="gone"
-            app:cardBackgroundColor="@color/card_dark"
-            app:cardCornerRadius="18dp"
-            app:strokeColor="@color/card_border"
-            app:strokeWidth="1dp">
-
+            <!-- Shared text -->
             <LinearLayout
+                android:id="@+id/clipboardPanel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:paddingTop="32dp"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="48dp"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <TextView
+                        style="@style/LD.Section"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Shared Clipboard"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
+                        android:text="Text and links" />
 
                     <TextView
                         android:id="@+id/btnClearClipboard"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:padding="4dp"
-                        android:text="Clear All"
-                        android:textColor="@color/danger_red"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
+                        android:layout_height="match_parent"
+                        android:background="?attr/selectableItemBackground"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="8dp"
+                        android:text="Clear all"
+                        android:textColor="@color/accent_text"
+                        android:textSize="14sp"
+                        android:visibility="gone" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_field"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <EditText
                         android:id="@+id/etClipboardNote"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_height="52dp"
                         android:layout_weight="1"
-                        android:background="@drawable/bg_pill_stopped"
-                        android:hint="Send text or link to phone..."
+                        android:background="@null"
+                        android:hint="Type or paste something to send"
+                        android:imeOptions="actionSend"
+                        android:importantForAutofill="no"
                         android:inputType="text"
-                        android:paddingHorizontal="14dp"
+                        android:paddingStart="16dp"
+                        android:paddingEnd="4dp"
                         android:textColor="@color/text_primary"
                         android:textColorHint="@color/text_muted"
-                        android:textSize="13sp" />
+                        android:textSize="15sp" />
 
-                    <com.google.android.material.button.MaterialButton
+                    <ImageButton
                         android:id="@+id/btnSendClipboard"
-                        android:layout_width="wrap_content"
-                        android:layout_height="44dp"
-                        android:text="Send"
-                        android:textAllCaps="false"
-                        android:textColor="@color/white"
-                        app:backgroundTint="@color/accent_blue"
-                        app:cornerRadius="12dp" />
+                        style="@style/LD.IconButton"
+                        android:contentDescription="Send text"
+                        android:src="@drawable/ic_send" />
                 </LinearLayout>
 
                 <LinearLayout
                     android:id="@+id/clipboardListContainer"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
+                    android:layout_marginTop="4dp"
                     android:orientation="vertical" />
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
+    </ScrollView>
 
+    <!-- Always in reach while sharing -->
+    <LinearLayout
+        android:id="@+id/bottomBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@drawable/bg_bar"
+        android:orientation="vertical"
+        android:paddingHorizontal="20dp"
+        android:paddingVertical="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/transferPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvTransferTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="12dp"
+                    android:layout_weight="1"
+                    android:ellipsize="middle"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvTransferStats"
+                    style="@style/LD.Label"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFeatureSettings="tnum" />
+            </LinearLayout>
+
+            <com.google.android.material.progressindicator.LinearProgressIndicator
+                android:id="@+id/transferProgressBar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:max="100"
+                app:indicatorColor="@color/accent_text"
+                app:trackColor="@color/surface_dark"
+                app:trackCornerRadius="3dp"
+                app:trackThickness="6dp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnStop"
+                style="@style/LD.Button.Quiet"
+                android:layout_width="wrap_content"
+                android:layout_height="56dp"
+                android:layout_marginEnd="12dp"
+                android:paddingHorizontal="24dp"
+                android:text="Stop"
+                android:textColor="@color/danger_red"
+                android:textSize="16sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnPickFiles"
+                style="@style/LD.Button"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:layout_weight="1"
+                android:text="Send files"
+                app:icon="@drawable/ic_add" />
+        </LinearLayout>
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

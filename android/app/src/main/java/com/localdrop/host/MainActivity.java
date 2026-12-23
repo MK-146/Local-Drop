@@ -14,7 +14,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultCallback;
@@ -23,7 +23,8 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.IntentCompat;
-import com.google.android.material.button.MaterialButton;
+import androidx.lifecycle.Lifecycle;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.localdrop.host.databinding.ActivityMainBinding;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +38,7 @@ public class MainActivity extends AppCompatActivity {
     private String currentFilter = "ALL"; // ALL, RECEIVED, SENT
     private List<FileStore.StoredFileInfo> shownFiles = null;
     private String shownFilter = null;
+    private List<RoomManager.ClipboardEntry> shownNotes = null;
     private List<Uri> sharedUris = null; // sent here from another app's Share menu
 
     private final ActivityResultLauncher<String> permissionLauncher =
@@ -62,6 +64,7 @@ public class MainActivity extends AppCompatActivity {
         public void onServiceConnected(ComponentName name, IBinder service) {
             LocalDropService.LocalBinder binder = (LocalDropService.LocalBinder) service;
             hostService = binder.getService();
+            hostService.setUiVisible(getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED));
             isBound = true;
             importSharedFiles();
             hostService.setStateObserver(new LocalDropService.StateObserver() {
@@ -126,18 +129,18 @@ public class MainActivity extends AppCompatActivity {
 
     private void importFiles(List<Uri> uris) {
         hostService.importFilesFromPhone(uris, count -> runOnUiThread(() ->
-                Toast.makeText(this, "Ready to send " + count + " file(s)!", Toast.LENGTH_SHORT).show()));
+                Toast.makeText(this, count == 1 ? "1 file is ready for the other device" : count + " files are ready for the other device", Toast.LENGTH_SHORT).show()));
     }
 
     private void setupClicks() {
-        binding.btnToggleServer.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (hostService != null && hostService.getCurrentState().isRunning) {
-                    hostService.stopServer();
-                } else {
-                    ensurePermissionsThenStart();
-                }
+        binding.btnStart.setOnClickListener(v -> ensurePermissionsThenStart());
+        binding.btnStop.setOnClickListener(v -> {
+            if (hostService == null) return;
+            if (hostService.getCurrentState().transfer.active) {
+                confirm("Stop sharing?", "A file is still being transferred. It will be cut off.", "Stop",
+                        () -> hostService.stopServer());
+            } else {
+                hostService.stopServer();
             }
         });
 
@@ -149,18 +152,18 @@ public class MainActivity extends AppCompatActivity {
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) {
                     cm.setPrimaryClip(ClipData.newPlainText("LocalDrop Pair Link", url));
-                    Toast.makeText(MainActivity.this, "Pair link copied!", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(MainActivity.this, "Link copied", Toast.LENGTH_SHORT).show();
                 }
             }
         });
 
-        binding.btnRegenPin.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (hostService != null) {
-                    hostService.regeneratePin();
-                    Toast.makeText(MainActivity.this, "New 6-digit PIN generated", Toast.LENGTH_SHORT).show();
-                }
+        binding.btnRegenPin.setOnClickListener(v -> {
+            if (hostService == null) return;
+            if (hostService.getCurrentState().connectedDevices > 0) {
+                confirm("Make a new PIN?", "Connected devices are signed out and have to scan the new code.", "New PIN",
+                        () -> hostService.regeneratePin());
+            } else {
+                hostService.regeneratePin();
             }
         });
 
@@ -193,7 +196,11 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        binding.btnJoin.setOnClickListener(v -> startActivity(new Intent(this, JoinActivity.class)));
+        View.OnClickListener join = v -> startActivity(new Intent(this, JoinActivity.class));
+        binding.btnJoin.setOnClickListener(join);
+        binding.btnJoinOther.setOnClickListener(join);
+        updateFilterTabs();
+        binding.etClipboardNote.setOnEditorActionListener((v, action, event) -> binding.btnSendClipboard.performClick());
 
         binding.filterAll.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -222,7 +229,6 @@ public class MainActivity extends AppCompatActivity {
                 if (text.isEmpty()) return;
                 hostService.addClipboardNote(text);
                 binding.etClipboardNote.setText("");
-                Toast.makeText(MainActivity.this, "Note sent to room!", Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -238,21 +244,33 @@ public class MainActivity extends AppCompatActivity {
 
     private void setFilter(String filter) {
         currentFilter = filter;
-        updateFilterChips();
+        updateFilterTabs();
         if (hostService != null) {
             renderFiles(hostService.getCurrentState().files);
         }
     }
 
-    private void updateFilterChips() {
-        applyChipStyle(binding.filterAll, "ALL".equals(currentFilter));
-        applyChipStyle(binding.filterReceived, "RECEIVED".equals(currentFilter));
-        applyChipStyle(binding.filterSent, "SENT".equals(currentFilter));
+    private void updateFilterTabs() {
+        styleTab(binding.filterAll, "ALL".equals(currentFilter));
+        styleTab(binding.filterReceived, "RECEIVED".equals(currentFilter));
+        styleTab(binding.filterSent, "SENT".equals(currentFilter));
     }
 
-    private void applyChipStyle(TextView chip, boolean selected) {
-        chip.setBackgroundResource(selected ? R.drawable.bg_pill_accent : R.drawable.bg_pill_stopped);
-        chip.setTextColor(ContextCompat.getColor(this, selected ? R.color.accent_blue : R.color.text_secondary));
+    private void styleTab(TextView tab, boolean selected) {
+        tab.setBackgroundResource(selected ? R.drawable.bg_tab_selected : 0);
+        tab.setTextColor(ContextCompat.getColor(this, selected ? R.color.text_primary : R.color.text_secondary));
+        tab.setSelected(selected);
+    }
+
+    private void confirm(String title, String message, String action, Runnable onYes) {
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(action, (d, w) -> {
+                    if (hostService != null) onYes.run();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void ensurePermissionsThenStart() {
@@ -290,72 +308,53 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderState(LocalDropService.HostUiState state) {
+        int whenRunning = state.isRunning ? View.VISIBLE : View.GONE;
+        binding.idlePanel.setVisibility(state.isRunning ? View.GONE : View.VISIBLE);
+        binding.tvDevices.setVisibility(whenRunning);
+        binding.qrCard.setVisibility(whenRunning);
+        binding.actionsRow.setVisibility(whenRunning);
+        binding.clipboardPanel.setVisibility(whenRunning);
+        binding.bottomBar.setVisibility(whenRunning);
+
         if (state.isRunning) {
-            binding.statusBadge.setText("● Running");
-            binding.statusBadge.setBackgroundResource(R.drawable.bg_pill_running);
-            binding.statusBadge.setTextColor(ContextCompat.getColor(this, R.color.success_green));
-            binding.btnToggleServer.setText("Stop sharing");
-            binding.btnToggleServer.setBackgroundTintList(
-                    ContextCompat.getColorStateList(this, R.color.danger_red));
-            binding.idleGuideBox.setVisibility(View.GONE);
-            binding.qrCard.setVisibility(View.VISIBLE);
-            binding.actionsCard.setVisibility(View.VISIBLE);
-            binding.clipboardCard.setVisibility(View.VISIBLE);
+            int n = state.connectedDevices;
+            binding.tvDevices.setText(n == 0 ? "Waiting for devices" : n == 1 ? "1 device" : n + " devices");
+            binding.tvPin.setText(state.pin.length() == 6 ? state.pin.substring(0, 3) + " " + state.pin.substring(3) : state.pin);
+            binding.tvPin.setContentDescription("PIN " + state.pin.replace("", " ").trim());
 
-            binding.tvPinDisplay.setText("PIN: " + state.pin);
-            binding.tvUrlDisplay.setText(state.url);
-            binding.tvDevicesPill.setText(state.connectedDevices + " Connected");
-
-            if (state.addresses != null && state.addresses.size() > 1) {
-                binding.btnSwitchIp.setVisibility(View.VISIBLE);
-                binding.btnSwitchIp.setText("Network: " + state.selectedIface + " (" + state.selectedIp + ") · Tap to switch");
-            } else {
-                binding.btnSwitchIp.setVisibility(View.VISIBLE);
-                binding.btnSwitchIp.setText("Interface: " + state.selectedIface + " (" + state.selectedIp + ")");
-            }
+            boolean canSwitch = state.addresses != null && state.addresses.size() > 1;
+            binding.tvAddressLabel.setText(canSwitch ? "Address. Tap to use another network" : "Address");
+            boolean offline = state.addresses == null || state.addresses.isEmpty();
+            binding.tvAddress.setText(offline ? "Turn on Wi-Fi or Mobile Hotspot first" : state.selectedIp + ":" + LocalDropService.PORT);
+            binding.ivQrCode.setAlpha(offline ? 0.15f : 1f);
+            binding.btnSwitchIp.setClickable(canSwitch);
 
             if (state.url != null && !state.url.isEmpty() && !state.url.equals(lastQrUrl)) {
                 lastQrUrl = state.url;
-                binding.ivQrCode.setImageBitmap(QrGenerator.generateBitmap(state.url, 420));
+                binding.ivQrCode.setImageBitmap(QrGenerator.generateBitmap(state.url, 720));
             }
-        } else {
-            binding.statusBadge.setText("● Stopped");
-            binding.statusBadge.setBackgroundResource(R.drawable.bg_pill_stopped);
-            binding.statusBadge.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-            binding.btnToggleServer.setText("Share from this phone");
-            binding.btnToggleServer.setBackgroundTintList(
-                    ContextCompat.getColorStateList(this, R.color.accent_blue));
-            binding.idleGuideBox.setVisibility(View.VISIBLE);
-            binding.qrCard.setVisibility(View.GONE);
-            binding.actionsCard.setVisibility(View.GONE);
-            binding.clipboardCard.setVisibility(View.GONE);
         }
 
         renderTransferProgress(state.transfer);
         renderFiles(state.files);
+        binding.filesPanel.setVisibility(state.isRunning || !state.files.isEmpty() ? View.VISIBLE : View.GONE);
         renderClipboard(state.clipboard);
     }
 
     private void renderTransferProgress(LocalDropService.TransferStatus transfer) {
-        if (transfer != null && transfer.active) {
-            binding.transferCard.setVisibility(View.VISIBLE);
-            String arrow = FileStore.DIR_SENT.equals(transfer.direction) ? "↑ Sending " : "↓ Receiving ";
-            binding.tvTransferTitle.setText(arrow + transfer.filename);
-
-            if (transfer.totalBytes > 0) {
-                int pct = (int) Math.min(100, (transfer.bytesDone * 100L) / transfer.totalBytes);
-                binding.transferProgressBar.setIndeterminate(false);
-                binding.transferProgressBar.setProgress(pct);
-                binding.tvTransferPercent.setText(pct + "%");
-                binding.tvTransferStats.setText(
-                        FileStore.formatBytes(transfer.bytesDone) + " / " + FileStore.formatBytes(transfer.totalBytes));
-            } else {
-                binding.transferProgressBar.setIndeterminate(true);
-                binding.tvTransferPercent.setText("...");
-                binding.tvTransferStats.setText(FileStore.formatBytes(transfer.bytesDone) + " transferred");
-            }
+        boolean active = transfer != null && transfer.active;
+        binding.transferPanel.setVisibility(active ? View.VISIBLE : View.GONE);
+        if (!active) return;
+        binding.tvTransferTitle.setText(
+                (FileStore.DIR_SENT.equals(transfer.direction) ? "Sending " : "Receiving ") + transfer.filename);
+        if (transfer.totalBytes > 0) {
+            int pct = (int) Math.min(100, (transfer.bytesDone * 100L) / transfer.totalBytes);
+            if (binding.transferProgressBar.isIndeterminate()) binding.transferProgressBar.setIndeterminate(false);
+            binding.transferProgressBar.setProgressCompat(pct, true);
+            binding.tvTransferStats.setText(pct + "% of " + FileStore.formatBytes(transfer.totalBytes));
         } else {
-            binding.transferCard.setVisibility(View.GONE);
+            binding.transferProgressBar.setIndeterminate(true);
+            binding.tvTransferStats.setText(FileStore.formatBytes(transfer.bytesDone));
         }
     }
 
@@ -364,7 +363,8 @@ public class MainActivity extends AppCompatActivity {
         if (files == shownFiles && currentFilter.equals(shownFilter)) return;
         shownFiles = files;
         shownFilter = currentFilter;
-        binding.tvFilesHeader.setText("Sent & Received Files (" + files.size() + ")");
+        binding.tvFilesHeader.setText(files.isEmpty() ? "Files" : "Files (" + files.size() + ")");
+        binding.filterTabs.setVisibility(files.isEmpty() ? View.GONE : View.VISIBLE);
         List<FileStore.StoredFileInfo> filtered = new ArrayList<>();
         for (FileStore.StoredFileInfo f : files) {
             if ("ALL".equals(currentFilter) || currentFilter.equals(f.direction)) {
@@ -382,50 +382,22 @@ public class MainActivity extends AppCompatActivity {
         LayoutInflater inflater = LayoutInflater.from(this);
         for (final FileStore.StoredFileInfo file : filtered) {
             View row = inflater.inflate(R.layout.item_file, binding.filesListContainer, false);
-            TextView tvIcon = row.findViewById(R.id.tvFileIcon);
-            TextView tvName = row.findViewById(R.id.tvFileName);
-            TextView tvDir = row.findViewById(R.id.tvFileDirection);
-            TextView tvSize = row.findViewById(R.id.tvFileSize);
-            MaterialButton btnOpen = row.findViewById(R.id.btnOpenFile);
-            ImageButton btnDelete = row.findViewById(R.id.btnDeleteFile);
+            ((ImageView) row.findViewById(R.id.ivFileIcon)).setImageResource(
+                    file.isImage ? R.drawable.ic_image
+                            : file.isVideo ? R.drawable.ic_video
+                            : file.isAudio ? R.drawable.ic_audio
+                            : R.drawable.ic_file);
+            ((TextView) row.findViewById(R.id.tvFileName)).setText(file.name);
+            boolean sent = FileStore.DIR_SENT.equals(file.direction);
+            ((TextView) row.findViewById(R.id.tvFileDetails)).setText((sent ? "Sent" : "Received") + " · " + file.formattedSize);
 
-            if (file.isImage) tvIcon.setText("🖼️");
-            else if (file.isVideo) tvIcon.setText("🎬");
-            else if (file.isAudio) tvIcon.setText("🎵");
-            else if (file.isPdf) tvIcon.setText("📕");
-            else tvIcon.setText("📄");
-
-            tvName.setText(file.name);
-            tvSize.setText(file.formattedSize);
-
-            if (FileStore.DIR_SENT.equals(file.direction)) {
-                tvDir.setText("↑ Sent");
-                tvDir.setBackgroundResource(R.drawable.bg_pill_accent);
-                tvDir.setTextColor(ContextCompat.getColor(this, R.color.accent_blue));
-            } else {
-                tvDir.setText("↓ Received");
-                tvDir.setBackgroundResource(R.drawable.bg_pill_running);
-                tvDir.setTextColor(ContextCompat.getColor(this, R.color.success_green));
-            }
-
-            View.OnClickListener openListener = new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    openFile(file.name);
-                }
-            };
-            row.setOnClickListener(openListener);
-            btnOpen.setOnClickListener(openListener);
-
-            btnDelete.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (hostService != null) {
-                        hostService.deleteFile(file.name);
-                        Toast.makeText(MainActivity.this, "Deleted " + file.name, Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
+            row.setOnClickListener(v -> openFile(file.name));
+            View delete = row.findViewById(R.id.btnDeleteFile);
+            delete.setContentDescription("Remove " + file.name);
+            delete.setOnClickListener(v -> confirm("Remove " + file.name + "?",
+                    sent ? "Other devices can no longer get it. Your original file stays."
+                            : "Other devices can no longer get it. The copy in Downloads stays.",
+                    "Remove", () -> hostService.deleteFile(file.name)));
 
             binding.filesListContainer.addView(row);
         }
@@ -446,34 +418,24 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void renderClipboard(List<RoomManager.ClipboardEntry> entries) {
+        if (entries == shownNotes) return;
+        shownNotes = entries;
         binding.clipboardListContainer.removeAllViews();
-        if (entries == null || entries.isEmpty()) {
-            return;
-        }
+        boolean empty = entries == null || entries.isEmpty();
+        binding.btnClearClipboard.setVisibility(empty ? View.GONE : View.VISIBLE);
+        if (empty) return;
+        LayoutInflater inflater = LayoutInflater.from(this);
         for (final RoomManager.ClipboardEntry entry : entries) {
-            TextView tv = new TextView(this);
-            tv.setBackgroundResource(R.drawable.bg_pill_stopped);
-            tv.setPadding(28, 18, 28, 18);
-            tv.setTextColor(ContextCompat.getColor(this, R.color.text_primary));
-            tv.setTextSize(13f);
-            tv.setText(entry.sender + ": " + entry.text + "\n(Tap to copy)");
-            android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
-            );
-            lp.bottomMargin = 14;
-            tv.setLayoutParams(lp);
-            tv.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                    if (cm != null) {
-                        cm.setPrimaryClip(ClipData.newPlainText("Shared Note", entry.text));
-                        Toast.makeText(MainActivity.this, "Copied to clipboard!", Toast.LENGTH_SHORT).show();
-                    }
-                }
+            View row = inflater.inflate(R.layout.item_note, binding.clipboardListContainer, false);
+            ((TextView) row.findViewById(R.id.tvNote)).setText(entry.text);
+            ((TextView) row.findViewById(R.id.tvNoteSender)).setText("From " + entry.sender);
+            row.setOnClickListener(v -> {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null) return;
+                cm.setPrimaryClip(ClipData.newPlainText("LocalDrop", entry.text));
+                Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
             });
-            binding.clipboardListContainer.addView(tv);
+            binding.clipboardListContainer.addView(row);
         }
     }
 
@@ -481,8 +443,15 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (hostService != null) {
+            hostService.setUiVisible(true);
             hostService.refreshState();
         }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (hostService != null) hostService.setUiVisible(false);
     }
 
     @Override

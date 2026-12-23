@@ -22,11 +22,13 @@ public final class QrGenerator {
             BitMatrix matrix = new QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size, hints);
             Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565);
             int darkColor = Color.parseColor("#0F172A");
-            for (int x = 0; x < size; x++) {
-                for (int y = 0; y < size; y++) {
-                    bitmap.setPixel(x, y, matrix.get(x, y) ? darkColor : Color.WHITE);
+            int[] pixels = new int[size * size];
+            for (int y = 0; y < size; y++) {
+                for (int x = 0; x < size; x++) {
+                    pixels[y * size + x] = matrix.get(x, y) ? darkColor : Color.WHITE;
                 }
             }
+            bitmap.setPixels(pixels, 0, size, 0, 0, size, size);
             return bitmap;
         } catch (Exception e) {
             return Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565);

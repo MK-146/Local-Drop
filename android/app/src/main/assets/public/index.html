@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LocalDrop - Fast Offline & Multi-Room File Transfer</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⚡</text></svg>">
@@ -101,9 +101,9 @@
           </div>
 
           <div class="host-actions">
-            <button id="openFolderBtn" class="btn btn-outline btn-sm" title="Open destination folder on Windows Explorer">
+            <button id="openFolderBtn" class="btn btn-outline btn-sm" title="Open the folder where received files are saved">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-              Open Downloads Folder
+              Open Received Files
             </button>
             <button id="createRoomInlineBtn" class="btn btn-outline btn-sm" title="Start a private Phone-to-Phone or isolated room">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
@@ -173,7 +173,7 @@
       <div class="upload-progress-card hidden" id="uploadProgressCard">
         <div class="progress-header">
           <div class="progress-title">
-            <span class="spinner-sm"></span>
+            <span class="spinner-sm" id="progressSpinner"></span>
             <span id="progressFilename">Sending file...</span>
           </div>
           <span class="progress-percent" id="progressPercent">0%</span>
@@ -183,7 +183,13 @@
         </div>
         <div class="progress-footer">
           <span id="progressStats">0 MB / 0 MB</span>
-          <span id="progressSpeed">0 MB/s</span>
+          <span id="progressSpeed"></span>
+        </div>
+        <p class="progress-hint" id="progressHint">Keep this page open and the screen on until it finishes.</p>
+        <ul class="upload-errors" id="uploadErrors"></ul>
+        <div class="progress-actions">
+          <button id="retryUploadBtn" class="btn btn-primary btn-sm hidden">Try again</button>
+          <button id="cancelUploadBtn" class="btn btn-secondary btn-sm">Cancel</button>
         </div>
       </div>
 
@@ -263,7 +269,7 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             Download
           </a>
-          <button id="closeModalBtn" class="btn btn-ghost btn-icon">
+          <button id="closeModalBtn" class="btn btn-ghost btn-icon" aria-label="Close preview">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
@@ -312,7 +318,7 @@
   </div>
 
   <!-- Toast Notification Container -->
-  <div class="toast-container" id="toastContainer"></div>
+  <div class="toast-container" id="toastContainer" role="status" aria-live="polite"></div>
 
   <script src="/app.js"></script>
 </body>

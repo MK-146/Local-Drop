@@ -16,6 +16,10 @@ const state = {
   deviceName: localStorage.getItem('localdrop_device_name') || '',
   ws: null,
   wsReconnectTimer: null,
+  wsLostConnection: false,
+  wsLastMessageAt: 0,
+  chosenIp: null,
+  sentNames: new Set(),
   audioContext: null
 };
 
@@ -71,6 +75,11 @@ const el = {
   progressBarFill: document.getElementById('progressBarFill'),
   progressStats: document.getElementById('progressStats'),
   progressSpeed: document.getElementById('progressSpeed'),
+  progressSpinner: document.getElementById('progressSpinner'),
+  progressHint: document.getElementById('progressHint'),
+  uploadErrors: document.getElementById('uploadErrors'),
+  cancelUploadBtn: document.getElementById('cancelUploadBtn'),
+  retryUploadBtn: document.getElementById('retryUploadBtn'),
 
   // Files List
   filesGrid: document.getElementById('filesGrid'),
@@ -106,6 +115,7 @@ const el = {
   pinInput: document.getElementById('pinInput'),
   unlockBtn: document.getElementById('unlockBtn'),
   createRoomLobbyBtn: document.getElementById('createRoomLobbyBtn'),
+  lobbyDivider: document.getElementById('lobbyDivider'),
   pinErrorMsg: document.getElementById('pinErrorMsg'),
 
   // Toasts
@@ -225,7 +235,7 @@ function escapeHtml(str) {
 }
 
 function formatBytes(bytes) {
-  if (bytes === 0) return '0 B';
+  if (!(bytes >= 1)) return '0 B';
   const k = 1024;
   const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(k));
@@ -236,6 +246,33 @@ function formatDate(timestamp) {
   const date = new Date(timestamp);
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) +
     ' · ' + date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+// Phones open this page over plain http, where browsers switch the clipboard API off
+async function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      // fall through to the older way
+    }
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.readOnly = true; // keeps the phone keyboard closed
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.appendChild(area);
+  area.select();
+  area.setSelectionRange(0, text.length);
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch (e) {
+    ok = false;
+  }
+  area.remove();
+  return ok;
 }
 
 // Authenticated fetch wrapper (cookies sent automatically by browser)
@@ -268,6 +305,11 @@ function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
   } else {
     el.closeLobbyBtn.classList.add('hidden');
   }
+
+  // On a home server only a device that is already paired may open a private room
+  const canCreate = Boolean(state.bootstrap?.publicMode || (allowClose && state.roomId));
+  el.createRoomLobbyBtn.classList.toggle('hidden', !canCreate);
+  el.lobbyDivider.classList.toggle('hidden', !canCreate);
 
   setTimeout(() => {
     if (el.roomCodeInput.value) {
@@ -426,58 +468,133 @@ function initTheme() {
 // -------------------------------------------------------------
 // WebSocket Realtime Channel (Room-scoped)
 // -------------------------------------------------------------
+function setConnected(connected) {
+  document.body.classList.toggle('disconnected', !connected);
+  if (connected) {
+    el.modeBadgeText.textContent = state.serverInfo?.publicMode ? 'Public Multi-Room' : 'Offline LAN';
+  } else {
+    el.modeBadgeText.textContent = 'Reconnecting...';
+  }
+}
+
+function scheduleReconnect() {
+  clearTimeout(state.wsReconnectTimer);
+  if (state.roomId) state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
+}
+
 function initWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const roomQuery = state.roomId ? `?room=${encodeURIComponent(state.roomId)}` : '';
-  const wsUrl = `${protocol}//${window.location.host}${roomQuery}`;
+  clearTimeout(state.wsReconnectTimer);
 
-  try {
-    if (state.ws) {
-      state.ws.onclose = null;
-      state.ws.close();
-    }
-    state.ws = new WebSocket(wsUrl);
-
-    state.ws.onopen = () => {
-      clearTimeout(state.wsReconnectTimer);
-      const dev = getDeviceInfo();
-      if (state.roomId) {
-        state.ws.send(JSON.stringify({
-          event: 'auth',
-          data: {
-            roomId: state.roomId,
-            deviceName: dev.name,
-            deviceType: dev.type
-          }
-        }));
-      }
-    };
-
-    state.ws.onmessage = (event) => {
-      try {
-        const message = JSON.parse(event.data);
-        handleWsEvent(message.event, message.data);
-      } catch (e) {
-        console.error('Failed to parse WS message', e);
-      }
-    };
-
-    state.ws.onclose = () => {
-      clearTimeout(state.wsReconnectTimer);
-      if (state.roomId) {
-        state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
-      }
-    };
-
-    state.ws.onerror = () => {
-      state.ws.close();
-    };
-  } catch (err) {
-    clearTimeout(state.wsReconnectTimer);
-    if (state.roomId) {
-      state.wsReconnectTimer = setTimeout(initWebSocket, 3000);
-    }
+  if (state.ws) {
+    state.ws.onclose = null;
+    state.ws.onmessage = null;
+    state.ws.close();
   }
+
+  let ws;
+  try {
+    ws = new WebSocket(`${protocol}//${window.location.host}/${roomQuery}`);
+  } catch (err) {
+    scheduleReconnect();
+    return;
+  }
+  state.ws = ws;
+
+  ws.onopen = () => {
+    state.wsLastMessageAt = Date.now();
+    setConnected(true);
+    const dev = getDeviceInfo();
+    if (state.roomId) {
+      ws.send(JSON.stringify({
+        event: 'auth',
+        data: { roomId: state.roomId, deviceName: dev.name, deviceType: dev.type }
+      }));
+    }
+    if (state.wsLostConnection) {
+      // Whatever happened while we were away was not announced to us
+      state.wsLostConnection = false;
+      refreshRoom();
+    }
+  };
+
+  ws.onmessage = (event) => {
+    state.wsLastMessageAt = Date.now();
+    try {
+      const message = JSON.parse(event.data);
+      handleWsEvent(message.event, message.data);
+    } catch (e) {
+      console.error('Failed to parse WS message', e);
+    }
+  };
+
+  ws.onclose = () => {
+    state.wsLostConnection = true;
+    setConnected(false);
+    scheduleReconnect();
+  };
+  ws.onerror = () => ws.close();
+}
+
+function refreshRoom() {
+  return Promise.all([fetchServerInfo(), fetchFiles(), fetchClipboard()]);
+}
+
+// A phone that was asleep or changed Wi-Fi often holds a socket that looks open but is dead
+function checkConnection() {
+  if (!state.roomId || document.visibilityState === 'hidden') return;
+  const ws = state.ws;
+  if (!ws || ws.readyState > 1) {
+    initWebSocket();
+    return;
+  }
+  if (ws.readyState !== 1) return;
+  const askedAt = Date.now();
+  ws.send(JSON.stringify({ event: 'ping' }));
+  setTimeout(() => {
+    if (state.ws === ws && ws.readyState === 1 && state.wsLastMessageAt < askedAt) {
+      state.wsLostConnection = true;
+      setConnected(false);
+      initWebSocket();
+    }
+  }, 4000);
+}
+
+function initConnectionWatch() {
+  document.addEventListener('visibilitychange', checkConnection);
+  window.addEventListener('pageshow', checkConnection);
+  window.addEventListener('online', checkConnection);
+  setInterval(checkConnection, 20000);
+
+  // The host's address changes when it joins another Wi-Fi or turns its hotspot on: keep the QR right
+  setInterval(async () => {
+    if (!isHostDevice() || document.visibilityState === 'hidden') return;
+    try {
+      const data = await (await fetch('/api/info')).json();
+      if (data.addresses && JSON.stringify(data.addresses) !== JSON.stringify(state.serverInfo.addresses)) {
+        await fetchServerInfo();
+        showToast('Network changed. Use the new QR code.', 'info');
+      }
+    } catch (e) {
+      // the socket reports connection problems
+    }
+  }, 10000);
+}
+
+// Several files arriving together make one message, and our own uploads make none
+let receivedNames = [];
+let receivedTimer = null;
+function announceReceived(files) {
+  receivedNames.push(...files.map((f) => f.name));
+  clearTimeout(receivedTimer);
+  receivedTimer = setTimeout(() => {
+    const fromOthers = receivedNames.filter((n) => !state.sentNames.delete(n));
+    receivedNames = [];
+    if (fromOthers.length === 0) return;
+    playChime('success');
+    showToast(fromOthers.length === 1 ? `Received ${fromOthers[0]}` : `Received ${fromOthers.length} new files!`, 'success');
+  }, 900);
 }
 
 function handleWsEvent(event, data) {
@@ -489,20 +606,27 @@ function handleWsEvent(event, data) {
     el.connectedCount.textContent = count === 1 ? '1 Device' : `${count} Devices`;
   } else if (event === 'files_received') {
     fetchFiles();
-    playChime('success');
-    showToast(`Received ${data.files.length} new file(s)!`, 'success');
+    announceReceived(data.files || []);
   } else if (event === 'file_deleted') {
     fetchFiles();
   } else if (event === 'clipboard_update') {
     fetchClipboard();
-    playChime('info');
-    showToast('New clipboard text shared!', 'info');
+    if (data.item?.text !== state.sentClipText) {
+      playChime('info');
+      showToast('New text shared!', 'info');
+    }
   } else if (event === 'clipboard_item_deleted') {
     state.clipboard = state.clipboard.filter((c) => c.id !== data.id);
     renderClipboard();
   } else if (event === 'clipboard_cleared') {
     state.clipboard = [];
     renderClipboard();
+  } else if (event === 'auth_failed') {
+    if (data.rateLimited) {
+      showToast(data.error, 'error', 5000);
+    } else {
+      showPinLock({ allowClose: false, prefillRoom: state.roomId });
+    }
   } else if (event === 'pin_changed') {
     showToast('Room PIN was changed. Please enter the new PIN.', 'error');
     state.pin = null;
@@ -564,6 +688,7 @@ async function fetchServerInfo() {
     }
 
     el.serverUrlInput.value = data.pairUrl || data.url;
+    if (state.ws && state.ws.readyState > 1) setConnected(false);
 
     if (data.qrCodeDataUrl) {
       el.qrImage.src = data.qrCodeDataUrl;
@@ -589,6 +714,7 @@ async function fetchServerInfo() {
           const qrRes = await authFetch(`/api/qr?ip=${encodeURIComponent(newIp)}`);
           const qrData = await qrRes.json();
           if (qrData.qrCodeDataUrl) {
+            state.chosenIp = newIp;
             el.qrImage.src = qrData.qrCodeDataUrl;
             el.serverUrlInput.value = qrData.pairUrl;
           }
@@ -598,6 +724,12 @@ async function fetchServerInfo() {
           el.qrPlaceholder.style.display = 'none';
         }
       };
+
+      // Keep the address the user picked for as long as it exists
+      if (state.chosenIp && state.chosenIp !== data.primaryIp && data.addresses.some((a) => a.ip === state.chosenIp)) {
+        el.networkSelect.value = state.chosenIp;
+        await el.networkSelect.onchange({ target: el.networkSelect });
+      }
     } else {
       el.networkSelectWrap.style.display = 'none';
     }
@@ -636,16 +768,15 @@ function initUploadHandlers() {
   ['dragleave', 'drop'].forEach((eventName) => {
     dropzone.addEventListener(eventName, (e) => {
       e.preventDefault();
-      e.stopPropagation();
       dropzone.classList.remove('dragover');
     });
   });
 
-  dropzone.addEventListener('drop', (e) => {
-    const files = e.dataTransfer.files;
-    if (files && files.length > 0) {
-      uploadFiles(files);
-    }
+  // A file dropped beside the box must not replace this page with the file
+  window.addEventListener('dragover', (e) => e.preventDefault());
+  window.addEventListener('drop', (e) => {
+    e.preventDefault();
+    if (e.dataTransfer && state.roomId) droppedFiles(e.dataTransfer).then(uploadFiles);
   });
 
   el.browseFilesBtn.addEventListener('click', (e) => {
@@ -653,13 +784,14 @@ function initUploadHandlers() {
     el.fileInput.click();
   });
 
-  dropzone.addEventListener('click', () => {
-    el.fileInput.click();
+  dropzone.addEventListener('click', (e) => {
+    // Buttons and inputs inside the box do their own thing (e.g. Take Photo)
+    if (!e.target.closest('button, label, input')) el.fileInput.click();
   });
 
   el.fileInput.addEventListener('change', (e) => {
     if (e.target.files && e.target.files.length > 0) {
-      uploadFiles(e.target.files);
+      uploadFiles([...e.target.files]);
       el.fileInput.value = '';
     }
   });
@@ -667,95 +799,258 @@ function initUploadHandlers() {
   if (el.cameraInput) {
     el.cameraInput.addEventListener('change', (e) => {
       if (e.target.files && e.target.files.length > 0) {
-        uploadFiles(e.target.files);
+        uploadFiles([...e.target.files]);
         el.cameraInput.value = '';
       }
     });
   }
+
+  el.cancelUploadBtn.addEventListener('click', cancelUploads);
+  el.retryUploadBtn.addEventListener('click', retryFailedUploads);
+  window.addEventListener('beforeunload', (e) => {
+    if (uploads.running) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
 }
 
-function uploadFiles(fileList) {
-  const formData = new FormData();
-  let totalBytes = 0;
-  for (let i = 0; i < fileList.length; i++) {
-    formData.append('files', fileList[i]);
-    totalBytes += fileList[i].size;
+// Files from a drop, looking inside dropped folders
+async function droppedFiles(dataTransfer) {
+  const entries = [...(dataTransfer.items || [])]
+    .map((i) => (i.kind === 'file' && i.webkitGetAsEntry ? i.webkitGetAsEntry() : null))
+    .filter(Boolean);
+  if (!entries.some((e) => e.isDirectory)) return [...dataTransfer.files];
+
+  const files = [];
+  const walk = async (entry) => {
+    if (entry.isFile) {
+      const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
+      if (file) files.push(file);
+      return;
+    }
+    const reader = entry.createReader();
+    for (;;) {
+      const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      if (batch.length === 0) return;
+      for (const child of batch) await walk(child);
+    }
+  };
+  for (const entry of entries) await walk(entry);
+  return files;
+}
+
+// One request per file, one after another: a lost connection costs one file, not all of them
+const uploads = {
+  queue: [],
+  failed: [], // { file, reason }
+  running: false,
+  cancelled: false,
+  xhr: null,
+  current: null,
+  currentLoaded: 0,
+  sentCount: 0,
+  finishedBytes: 0,
+  totalBytes: 0,
+  totalCount: 0
+};
+const UPLOAD_ATTEMPTS = 5;
+const STALL_MS = 45000;
+
+function uploadFiles(files) {
+  if (!files || files.length === 0) return;
+  const max = state.serverInfo?.limits?.maxFileSizeBytes;
+  if (!uploads.running) {
+    Object.assign(uploads, { failed: [], cancelled: false, sentCount: 0, finishedBytes: 0, totalBytes: 0, totalCount: 0 });
   }
+  for (const file of files) {
+    uploads.totalCount += 1;
+    if (max && file.size > max) {
+      uploads.failed.push({ file, reason: `larger than the ${formatBytes(max)} limit`, permanent: true });
+    } else {
+      uploads.queue.push(file);
+      uploads.totalBytes += file.size;
+    }
+  }
+  if (!uploads.running) runUploads();
+}
 
-  const fileCount = fileList.length;
-  const firstName = fileList[0].name;
-  const label = fileCount === 1 ? firstName : `${firstName} and ${fileCount - 1} other file(s)`;
-
+async function runUploads() {
+  uploads.running = true;
   el.uploadProgressCard.classList.remove('hidden');
-  el.progressFilename.textContent = `Uploading ${label}...`;
-  el.progressPercent.textContent = '0%';
-  el.progressBarFill.style.width = '0%';
-  el.progressStats.textContent = `0 B / ${formatBytes(totalBytes)}`;
-  el.progressSpeed.textContent = 'Calculating...';
+  el.cancelUploadBtn.classList.remove('hidden');
+  el.retryUploadBtn.classList.add('hidden');
+  el.progressSpinner.classList.remove('hidden');
+  el.progressHint.classList.remove('hidden');
+  el.progressSpeed.textContent = '';
+  renderUploadErrors();
 
-  const startTime = Date.now();
-  let lastLoaded = 0;
-  let lastTime = startTime;
+  let lastBytes = 0;
+  const speedTimer = setInterval(() => {
+    const bytes = uploads.finishedBytes + uploads.currentLoaded;
+    if (uploads.xhr) el.progressSpeed.textContent = `${formatBytes(Math.max(0, bytes - lastBytes))}/s`;
+    lastBytes = bytes;
+  }, 1000);
 
-  const xhr = new XMLHttpRequest();
-  xhr.open('POST', '/api/upload', true);
-  if (state.roomId) {
-    xhr.setRequestHeader('x-room-id', state.roomId);
-  }
-
-  xhr.upload.onprogress = (e) => {
-    if (e.lengthComputable) {
-      const percent = Math.round((e.loaded / e.total) * 100);
-      el.progressBarFill.style.width = percent + '%';
-      el.progressPercent.textContent = percent + '%';
-      el.progressStats.textContent = `${formatBytes(e.loaded)} / ${formatBytes(e.total)}`;
-
-      const now = Date.now();
-      const timeDiff = (now - lastTime) / 1000;
-      if (timeDiff >= 0.5) {
-        const bytesDiff = e.loaded - lastLoaded;
-        const speed = bytesDiff / timeDiff;
-        el.progressSpeed.textContent = `${formatBytes(speed)}/s`;
-        lastLoaded = e.loaded;
-        lastTime = now;
+  while (uploads.queue.length > 0 && !uploads.cancelled) {
+    const file = uploads.queue.shift();
+    uploads.current = file;
+    const result = await uploadWithRetry(file);
+    uploads.finishedBytes += file.size;
+    uploads.currentLoaded = 0;
+    if (result.ok) {
+      uploads.sentCount += 1;
+    } else if (!uploads.cancelled) {
+      uploads.failed.push({ file, reason: result.error });
+      if (result.status === 401) {
+        showPinLock({ allowClose: false });
+        uploads.queue.splice(0).forEach((f) => uploads.failed.push({ file: f, reason: 'not paired' }));
       }
     }
-  };
+    renderUploadProgress();
+  }
 
-  xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300) {
-      el.progressBarFill.style.width = '100%';
-      el.progressPercent.textContent = '100%';
-      el.progressSpeed.textContent = 'Done!';
+  clearInterval(speedTimer);
+  uploads.running = false;
+  uploads.current = null;
+  finishUploads();
+}
 
-      playChime('success');
-      showToast(`Successfully transferred ${fileCount} file(s)!`, 'success');
-
-      setTimeout(() => {
-        el.uploadProgressCard.classList.add('hidden');
-      }, 1500);
-
-      fetchFiles();
-    } else if (xhr.status === 401) {
-      showPinLock({ allowClose: false });
-      el.uploadProgressCard.classList.add('hidden');
-    } else {
-      let msg = xhr.statusText;
-      try {
-        const parsed = JSON.parse(xhr.responseText);
-        if (parsed.error) msg = parsed.error;
-      } catch (e) {}
-      showToast('Upload failed: ' + msg, 'error', 5000);
-      el.uploadProgressCard.classList.add('hidden');
+async function uploadWithRetry(file) {
+  let result = { ok: false, error: 'connection lost' };
+  for (let attempt = 1; attempt <= UPLOAD_ATTEMPTS && !uploads.cancelled; attempt++) {
+    if (attempt > 1) {
+      el.progressSpeed.textContent = 'Connection lost. Trying again...';
+      uploads.currentLoaded = 0;
+      await new Promise((r) => setTimeout(r, 2000 * (attempt - 1)));
+      if (uploads.cancelled) break;
     }
-  };
+    // A moved or deleted file, or a folder, fails just like a lost connection: tell them apart
+    if (file.size > 0) {
+      try {
+        await file.slice(0, 1).arrayBuffer();
+      } catch (e) {
+        return { ok: false, error: 'this device can no longer read the file' };
+      }
+    }
+    if (uploads.cancelled) break;
+    result = await sendFile(file);
+    if (result.ok || result.status) break; // the server answered: trying again would not change it
+  }
+  return result;
+}
 
-  xhr.onerror = () => {
-    showToast('Network error during upload', 'error');
+function sendFile(file) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    uploads.xhr = xhr;
+    let lastProgress = Date.now();
+    let bodySent = false;
+    const stallTimer = setInterval(() => {
+      if (!bodySent && Date.now() - lastProgress > STALL_MS) xhr.abort();
+    }, 5000);
+    const done = (result) => {
+      clearInterval(stallTimer);
+      uploads.xhr = null;
+      resolve(result);
+    };
+
+    xhr.open('POST', '/api/upload', true);
+    if (state.roomId) xhr.setRequestHeader('x-room-id', state.roomId);
+    xhr.upload.onprogress = (e) => {
+      lastProgress = Date.now();
+      uploads.currentLoaded = Math.min(e.loaded, file.size);
+      renderUploadProgress();
+    };
+    xhr.upload.onload = () => { bodySent = true; };
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch (e) {
+        // keep the status text
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        (data.files || []).forEach((f) => state.sentNames.add(f.name));
+        done({ ok: true });
+      } else {
+        done({ ok: false, status: xhr.status, error: data.error || xhr.statusText || `error ${xhr.status}` });
+      }
+    };
+    xhr.onerror = () => done({ ok: false, error: 'connection lost' });
+    xhr.onabort = () => done({ ok: false, error: uploads.cancelled ? 'cancelled' : 'connection too slow or lost' });
+
+    const form = new FormData();
+    form.append('files', file, file.name);
+    xhr.send(form);
+  });
+}
+
+function renderUploadProgress() {
+  const bytes = Math.min(uploads.finishedBytes + uploads.currentLoaded, uploads.totalBytes);
+  const percent = uploads.totalBytes > 0 ? Math.floor((bytes / uploads.totalBytes) * 100) : 0;
+  const position = uploads.totalCount - uploads.queue.length;
+  if (uploads.current) {
+    el.progressFilename.textContent = uploads.totalCount > 1
+      ? `Sending ${position} of ${uploads.totalCount}: ${uploads.current.name}`
+      : `Sending ${uploads.current.name}`;
+  }
+  el.progressPercent.textContent = `${percent}%`;
+  el.progressBarFill.style.width = `${percent}%`;
+  el.progressStats.textContent = `${formatBytes(bytes)} / ${formatBytes(uploads.totalBytes)}`;
+}
+
+function renderUploadErrors() {
+  el.uploadErrors.innerHTML = '';
+  uploads.failed.slice(0, 20).forEach(({ file, reason }) => {
+    const li = document.createElement('li');
+    li.textContent = `${file.name}: ${reason}`;
+    el.uploadErrors.appendChild(li);
+  });
+  if (uploads.failed.length > 20) {
+    const li = document.createElement('li');
+    li.textContent = `and ${uploads.failed.length - 20} more`;
+    el.uploadErrors.appendChild(li);
+  }
+}
+
+function finishUploads() {
+  el.progressSpinner.classList.add('hidden');
+  el.progressHint.classList.add('hidden');
+  el.cancelUploadBtn.classList.add('hidden');
+  el.progressSpeed.textContent = '';
+  if (state.roomId) fetchFiles();
+
+  if (uploads.cancelled) {
     el.uploadProgressCard.classList.add('hidden');
-  };
+    showToast(uploads.sentCount ? `Cancelled. ${uploads.sentCount} file(s) had already been sent.` : 'Sending cancelled', 'info');
+    return;
+  }
+  renderUploadErrors();
+  if (uploads.failed.length > 0) {
+    el.progressFilename.textContent = `${uploads.sentCount} of ${uploads.totalCount} sent, ${uploads.failed.length} not sent`;
+    el.retryUploadBtn.classList.toggle('hidden', uploads.failed.every((f) => f.permanent));
+    showToast(`${uploads.failed.length} file(s) were not sent`, 'error', 5000);
+    return;
+  }
+  el.progressFilename.textContent = 'Done!';
+  playChime('success');
+  showToast(uploads.sentCount === 1 ? 'File sent!' : `${uploads.sentCount} files sent!`, 'success');
+  setTimeout(() => {
+    if (!uploads.running) el.uploadProgressCard.classList.add('hidden');
+  }, 1500);
+}
 
-  xhr.send(formData);
+function cancelUploads() {
+  uploads.cancelled = true;
+  uploads.queue = [];
+  if (uploads.xhr) uploads.xhr.abort();
+}
+
+function retryFailedUploads() {
+  const files = uploads.failed.filter((f) => !f.permanent).map((f) => f.file);
+  uploads.failed = [];
+  uploadFiles(files);
 }
 
 // -------------------------------------------------------------
@@ -778,9 +1073,10 @@ function isHostDevice() {
   return Boolean(info && info.isLocalHostClient && !info.publicMode);
 }
 
-async function openHostFolder() {
+async function openHostFolder(fileName) {
   try {
-    const res = await authFetch('/api/open-folder', { method: 'POST' });
+    const query = fileName ? `?file=${encodeURIComponent(fileName)}` : '';
+    const res = await authFetch(`/api/open-folder${query}`, { method: 'POST' });
     const data = await res.json();
     if (data.success) {
       showToast('Opening folder...', 'info');
@@ -874,7 +1170,7 @@ function renderFiles() {
 
     const showFolderBtn = card.querySelector('.show-folder-btn');
     if (showFolderBtn) {
-      showFolderBtn.addEventListener('click', openHostFolder);
+      showFolderBtn.addEventListener('click', () => openHostFolder(file.name));
     }
 
     const deleteBtn = card.querySelector('.delete-btn');
@@ -910,14 +1206,11 @@ async function downloadAllFiles() {
     return;
   }
 
-  showToast(`Downloading ${filesToDownload.length} files without zipping...`, 'info', 3000);
-
-  const originalHtml = el.downloadAllBtn.innerHTML;
+  showToast('If your browser asks, allow it to download several files.', 'info', 4000);
   el.downloadAllBtn.disabled = true;
 
   for (let i = 0; i < filesToDownload.length; i++) {
     const file = filesToDownload[i];
-    el.downloadAllBtn.innerHTML = `Downloading ${i + 1}/${filesToDownload.length}...`;
 
     const a = document.createElement('a');
     a.href = file.url;
@@ -931,10 +1224,8 @@ async function downloadAllFiles() {
     }
   }
 
-  playChime('success');
-  showToast(`All ${filesToDownload.length} files downloaded!`, 'success');
+  showToast(`Started ${filesToDownload.length} downloads. Your browser shows their progress.`, 'success');
   el.downloadAllBtn.disabled = false;
-  el.downloadAllBtn.innerHTML = originalHtml;
 }
 
 // -------------------------------------------------------------
@@ -960,6 +1251,7 @@ function openPreviewModal(file) {
     video.src = inlineUrl;
     video.controls = true;
     video.autoplay = true;
+    video.playsInline = true;
     el.previewModalBody.appendChild(video);
   } else if (file.isAudio) {
     const audio = document.createElement('audio');
@@ -969,6 +1261,12 @@ function openPreviewModal(file) {
     el.previewModalBody.appendChild(audio);
   }
 
+  const media = el.previewModalBody.firstChild;
+  if (media) {
+    media.onerror = () => {
+      el.previewModalBody.textContent = 'This browser cannot show this file. Save it to open it with another app.';
+    };
+  }
   el.previewModal.classList.add('active');
 }
 
@@ -1025,10 +1323,8 @@ function renderClipboard() {
 
     const copyBtn = card.querySelector('.copy-clip-btn');
     copyBtn.addEventListener('click', () => {
-      navigator.clipboard.writeText(item.text).then(() => {
-        showToast('Copied to clipboard!', 'success');
-      }).catch(() => {
-        showToast('Failed to copy', 'error');
+      copyText(item.text).then((ok) => {
+        showToast(ok ? 'Copied to clipboard!' : 'Could not copy. Select the text and copy it by hand.', ok ? 'success' : 'error');
       });
     });
 
@@ -1049,6 +1345,7 @@ async function sendClipboardText() {
   const dev = getDeviceInfo();
 
   try {
+    state.sentClipText = text;
     const res = await authFetch('/api/clipboard', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1059,6 +1356,8 @@ async function sendClipboardText() {
       el.clipboardInput.value = '';
       showToast('Text sent to room!', 'success');
       fetchClipboard();
+    } else {
+      showToast(data.error || 'Failed to send text', 'error');
     }
   } catch (err) {
     showToast('Failed to send text', 'error');
@@ -1115,14 +1414,12 @@ function initEventListeners() {
   });
 
   el.copyUrlBtn.addEventListener('click', () => {
-    navigator.clipboard.writeText(el.serverUrlInput.value).then(() => {
-      showToast('Pair link copied! Open or scan on your other device.', 'success');
-    }).catch(() => {
-      showToast('Failed to copy link', 'error');
+    copyText(el.serverUrlInput.value).then((ok) => {
+      showToast(ok ? 'Pair link copied! Open it on your other device.' : 'Could not copy the link', ok ? 'success' : 'error');
     });
   });
 
-  el.openFolderBtn.addEventListener('click', openHostFolder);
+  el.openFolderBtn.addEventListener('click', () => openHostFolder());
 
   el.toggleQrCollapse.addEventListener('click', () => {
     const isHidden = el.qrContainer.style.display === 'none';
@@ -1146,6 +1443,11 @@ function initEventListeners() {
     el.clearAllClipboardBtn.addEventListener('click', clearAllClipboard);
   }
   el.pasteClipboardBtn.addEventListener('click', async () => {
+    if (!navigator.clipboard || !window.isSecureContext) {
+      el.clipboardInput.focus();
+      showToast('Press and hold in the text box, then choose Paste', 'info', 4500);
+      return;
+    }
     try {
       const text = await navigator.clipboard.readText();
       el.clipboardInput.value = text;
@@ -1224,6 +1526,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
   initEventListeners();
   initUploadHandlers();
+  initConnectionWatch();
 
   // Check URL for room (?room=xyz or /r/xyz) and hash PIN (#pin=123456 or ?pin=123456)
   const urlParams = new URLSearchParams(window.location.search);

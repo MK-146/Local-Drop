@@ -1379,3 +1379,33 @@ body {
     gap: 0.5rem;
   }
 }
+
+.progress-hint {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.upload-errors {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+  color: #ef4444;
+  overflow-wrap: anywhere;
+}
+
+.upload-errors li {
+  margin-top: 8px;
+}
+
+.progress-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+body.disconnected .pulse-dot {
+  background: #f59e0b;
+}

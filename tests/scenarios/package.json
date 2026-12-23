@@ -1,0 +1,13 @@
+{
+  "name": "localdrop-scenario-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-world LAN scenarios against the Rust server: dropped connections, restarts, hostile web pages, odd file names, big files",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"specs/*.test.js\""
+  },
+  "dependencies": { "ws": "^8.23.1" }
+}

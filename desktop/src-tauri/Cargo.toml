@@ -1,0 +1,20 @@
+[package]
+name = "localdrop-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "LocalDrop desktop app (Tauri)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+localdrop-core = { path = "../../core/localdrop-core", version = "1.0" }
+tokio = { version = "1", features = ["net"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Power"] }

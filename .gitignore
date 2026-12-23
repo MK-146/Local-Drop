@@ -1,8 +1,5 @@
-# Dependencies
-node_modules/
-
-# Runtime & user transferred files
-received_files/
+# Shared ignores for the whole monorepo.
+# Each product folder has its own .gitignore for its build output.
 
 # Environment & secrets
 .env
@@ -13,3 +10,10 @@ received_files/
 *.log
 .DS_Store
 Thumbs.db
+
+# Editors
+.vscode/
+*.swp
+
+# Rust build output
+target/

@@ -1,0 +1,13 @@
+{
+  "name": "localdrop-ui-tests",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Drives the real web UI in an installed Edge or Chrome, as a PC and as a phone",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 \"specs/*.test.js\""
+  },
+  "dependencies": { "playwright-core": "^1.56.0", "ws": "^8.23.1" }
+}

@@ -1,47 +1,37 @@
-# LocalDrop ⚡
-### Ultra-fast, Offline Bidirectional File Transfer between Windows PC & Android Phone
+# LocalDrop
 
-Transfer files, folders, photos, 4K videos, and clipboard text between your **Windows PC** and **Android Phone** with **zero internet connection** and **zero app installation on Android**.
+Send files and copied text between Windows PCs, Android phones and iPhones over local Wi-Fi or a phone hotspot. No internet, no cloud, no account.
 
----
+| Host (runs LocalDrop) | Who can join |
+| --- | --- |
+| Windows app | Android (app or browser), iPhone (browser), other PCs (browser) |
+| Android app | The same |
 
-## 🌟 Key Highlights
+Many devices can join at once. Two iPhones alone cannot: one device has to be a host.
 
-- 📶 **100% Offline**: Works without internet, cellular data, or cloud servers.
-- 📱 **Zero Install on Android**: Scan a QR code using your phone's camera, and the transfer portal opens directly in Chrome or any mobile browser.
-- 🚀 **High Speed**: Directly utilizes your local Wi-Fi router or Phone Mobile Hotspot (transfer speeds up to 30–80 MB/s over 5GHz Wi-Fi).
-- 🔄 **Bidirectional**:
-  - **PC to Phone**: Drag & drop files onto the PC dashboard; phone downloads them with one tap.
-  - **Phone to PC**: Tap "Select Files" or "Take Photo" on Android; files stream directly into your PC's `received_files/` folder.
-- 📋 **Shared Clipboard**: Instant two-way text/link/note sharing between PC and Phone.
-- 🛡️ **Safe & Private**: Files never leave your local Wi-Fi network.
-- 🎨 **Modern Interface**: AirDrop/Quick Share inspired responsive UI with dark/light mode and image/video/audio preview.
+## Folders
 
----
+Each folder builds and ships on its own.
 
-## 🚀 Quick Start (Just Double-Click!)
+| Folder | What |
+| --- | --- |
+| [`protocol/`](protocol/) | HTTP and WebSocket rules that every host follows (v1.1) |
+| [`core/`](core/) | Rust server: library and headless program |
+| [`web-ui/`](web-ui/) | The page that browsers and both apps show |
+| [`desktop/`](desktop/) | Windows app and installer (Tauri) |
+| [`android/`](android/) | Android app: host, or join another device |
+| [`website/`](website/) | Download page |
+| [`tests/`](tests/) | `contract` (protocol), `scenarios` (real-world trouble), `ui` (browser), `desktop` (Windows app) |
+| [`legacy-node/`](legacy-node/) | The first version in Node.js, kept for reference. Protocol 1.0, without the later safety fixes: do not use it for real files |
 
-1. Connect your **Windows PC** and **Android phone** to:
-   - The **same Wi-Fi router** (even if the router has no internet connection!), **OR**
-   - Turn ON **Mobile Hotspot on your Android Phone** and connect your Windows PC to it (no cellular mobile data required!).
-2. Double-click **`start.bat`** in this folder (or run `node server.js` in terminal).
-3. The browser will open automatically on your PC showing a **QR Code**.
-4. On your **Android Phone**, open your Camera (or Google Lens / QR Scanner) and scan the QR code.
-5. That's it! You can now send files in both directions freely.
+## Security
 
----
+A device needs the 6-digit PIN from the QR code. Guessing is blocked after 8 wrong tries. Traffic is plain HTTP and **not encrypted**: use a hotspot with a password when you do not trust the network.
 
-## 📁 Where are files saved on PC?
+## Release
 
-All files received from your phone are automatically saved in:
-```text
-C:\Users\madhv\OneDrive\Documents\Local Transport\received_files\
-```
-You can also click the **"Open Downloads Folder"** button directly inside the LocalDrop web interface to open it in Windows File Explorer.
-
----
-
-## 🛠️ Requirements
-
-- **Windows PC**: Node.js v18+ (Node.js v25 is already installed on this PC).
-- **Android Phone**: Any modern web browser (Google Chrome, Samsung Internet, Firefox, etc.).
+1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too).
+2. Once: create the Android signing key ([how](android/README.md#release-apk)) and add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+3. Push a tag such as `v1.0.0`. GitHub tests everything, builds both apps and makes a draft release.
+4. Try the files from the draft, then publish it.
+5. Run the Website workflow in the Actions tab. It copies the new installers into the site, so the download buttons serve them directly.

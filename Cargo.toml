@@ -1,0 +1,18 @@
+# Rust workspace for the monorepo. Lists only Rust crates; other folders keep their own build tools.
+[workspace]
+resolver = "2"
+members = [
+    "core/localdrop-core",
+    "core/localdrop-server",
+    "desktop/src-tauri",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "ISC"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

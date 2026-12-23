@@ -1,0 +1,3 @@
+# The installers are put here when the site is published, not kept in git
+downloads/*
+!downloads/README.md

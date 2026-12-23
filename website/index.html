@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalDrop: share files without internet</title>
+<meta name="description" content="Free app that moves files and text between Windows PCs, Android phones and iPhones over Wi-Fi or a hotspot. No internet, cloud or account.">
+<meta name="theme-color" content="#0a0e1a">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preload" href="assets/inter.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="win" viewBox="0 0 24 24"><path d="M3 5.5 10.4 4.500v7.100H3zM11.3 4.35 21 3v8.600h-9.700zM3 12.500h7.400v7.100L3 18.600zM11.3 12.500H21V21l-9.7-1.350z"/></symbol>
+  <symbol id="droid" viewBox="0 0 24 24"><path d="M17.5 15.300a1 1 0 1 1 0-2 1 1 0 0 1 0 2m-11 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2m11.4-6 2-3.500a.4.4 0 0 0-.7-.4l-2 3.500a12.4 12.4 0 0 0-10.4 0l-2-3.500a.4.4 0 0 0-.7.400l2 3.500A11.8 11.8 0 0 0 0 18.800h24a11.8 11.8 0 0 0-6.1-9.5"/></symbol>
+  <symbol id="phone" viewBox="0 0 24 24"><path d="M7 1.500h10A2.5 2.5 0 0 1 19.5 4v16a2.5 2.5 0 0 1-2.5 2.500H7A2.5 2.5 0 0 1 4.5 20V4A2.5 2.5 0 0 1 7 1.500m0 2a.5.5 0 0 0-.5.5v16a.5.5 0 0 0 .5.500h10a.5.5 0 0 0 .5-.5V4a.5.5 0 0 0-.5-.5zM10 18h4v1.500h-4z"/></symbol>
+  <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM6 20V4h7v5h5v11z"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><path d="M19 5v14H5V5zm0-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2m-4.9 8.9-3 3.800L9 13.1 6 17h12z"/></symbol>
+  <symbol id="yes" viewBox="0 0 24 24"><path d="M9.5 16.6 4.9 12l-1.4 1.4 6 6L21 7.900l-1.4-1.400z"/></symbol>
+</svg>
+
+<header>
+  <nav aria-label="Main">
+    <a class="brand" href="#top"><img src="assets/icon.svg" alt="" width="32" height="32">LocalDrop</a>
+    <a href="#how">How it works</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#help">Help</a>
+    <a class="button small" href="#download">Download</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="pitch">
+      <h1>Share files between your devices. No internet needed.</h1>
+      <p>LocalDrop sends photos, videos, documents and text straight between PCs and phones, over your own Wi-Fi or a phone hotspot.</p>
+      <div class="buttons">
+        <a class="button" data-os="windows" href="downloads/LocalDrop-Setup.exe" download><svg><use href="#win"/></svg>Download for Windows</a>
+        <a class="button quiet" data-os="android" href="downloads/LocalDrop.apk" download><svg><use href="#droid"/></svg>Download for Android</a>
+      </div>
+      <p class="note" id="osNote">Free. iPhone needs no app, it uses the browser.</p>
+    </div>
+    <div class="devices">
+      <figure class="window"><div class="bar"><i></i><i></i><i></i></div><img src="assets/app-windows.webp" width="1800" height="1140" alt="LocalDrop on a Windows PC, showing the QR code, the PIN and the list of files"></figure>
+      <div class="handset" role="img" aria-label="LocalDrop on an Android phone, receiving a video">
+        <div class="screen" aria-hidden="true">
+          <div class="top"><img src="assets/icon.svg" alt="" width="22" height="22"><b>LocalDrop</b><span class="on">2 devices</span></div>
+          <div class="pane"><b>Scan to connect</b><img src="assets/qr.svg" alt="" width="104" height="104"><div class="row"><span>PIN</span><strong>482 913</strong></div></div>
+          <b class="head">Files (3)</b>
+          <div class="item"><svg><use href="#image"/></svg><div>Beach.jpg<span>Received · 3.05 MB</span></div></div>
+          <div class="item"><svg><use href="#file"/></svg><div>Invoice March.pdf<span>Sent · 234 KB</span></div></div>
+          <div class="foot"><div class="prog"><span>Receiving Trip video.mp4</span><span>64%</span></div><div class="track"><i></i></div><div class="acts"><em>Stop</em><em>Send files</em></div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="facts" aria-label="At a glance">
+    <div><b>Nothing is uploaded</b><span>Files go from device to device and never leave your network.</span></div>
+    <div><b>No account</b><span>Scan a code and you are connected. No sign-up, no ads, no tracking.</span></div>
+    <div><b>No size limit</b><span>Send long videos and hundreds of photos at Wi-Fi speed.</span></div>
+    <div><b>Survives bad Wi-Fi</b><span>If the connection drops, transfers start again by themselves.</span></div>
+  </section>
+
+  <section id="how">
+    <h2>Connected in under a minute</h2>
+    <ol class="steps">
+      <li>
+        <svg viewBox="0 0 320 170" aria-hidden="true"><g fill="none" stroke="var(--blue)" stroke-width="10" stroke-linecap="round"><path d="M112 82a68 68 0 0 1 96 0"/><path d="M132 103a40 40 0 0 1 56 0" /></g><circle cx="160" cy="126" r="9" fill="var(--blue)"/><rect x="34" y="62" width="44" height="80" rx="9" fill="var(--ink)"/><rect x="39" y="68" width="34" height="68" rx="5" fill="var(--bg)"/><rect x="238" y="78" width="58" height="42" rx="5" fill="var(--ink)"/><rect x="243" y="83" width="48" height="32" rx="2" fill="var(--bg)"/><path d="M230 126h74l5 10h-84z" fill="var(--ink)"/></svg>
+        <h3>Use the same network</h3>
+        <p>Put both devices on the same Wi-Fi. If there is none, turn on Mobile Hotspot on one phone and join it with the other. Mobile data can stay off.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 320 170" aria-hidden="true"><image href="assets/qr.svg" x="112" y="37" width="96" height="96"/><g fill="none" stroke="var(--blue)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M92 47V19h28M200 19h28v28M228 123v28h-28M120 151H92v-28"/></g></svg>
+        <h3>Scan the code</h3>
+        <p>Open LocalDrop on the PC, or tap “Share from this phone” on Android. Scan the QR code with the camera of the other device.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 320 170" aria-hidden="true"><rect x="60" y="22" width="200" height="54" rx="12" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/><rect x="72" y="34" width="30" height="30" rx="7" fill="var(--blue)"/><rect x="114" y="38" width="92" height="8" rx="4" fill="var(--ink)"/><rect x="114" y="54" width="54" height="6" rx="3" fill="var(--soft)"/><path d="M228 49l6 6 12-13" fill="none" stroke="var(--green)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/><rect x="60" y="90" width="200" height="54" rx="12" fill="var(--bg)" stroke="var(--line)" stroke-width="2"/><rect x="72" y="102" width="30" height="30" rx="7" fill="var(--ink)"/><rect x="114" y="106" width="70" height="8" rx="4" fill="var(--ink)"/><rect x="114" y="122" width="132" height="6" rx="3" fill="var(--line)"/><rect x="114" y="122" width="84" height="6" rx="3" fill="var(--blue)"/></svg>
+        <h3>Send</h3>
+        <p>Pick files or drop them in the window. Every connected device sees them at once. Received files are saved in Downloads, in the LocalDrop folder.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="tint">
+    <h2>Works with what you have</h2>
+    <p class="lead">One device runs LocalDrop. The others join with the app or simply with their browser, several at a time.</p>
+    <div class="scroll"><table>
+      <thead><tr><th scope="col">Device</th><th scope="col">Can start sharing</th><th scope="col">Can join</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><svg><use href="#win"/></svg>Windows PC</th><td><svg class="ok"><use href="#yes"/></svg>With the app</td><td><svg class="ok"><use href="#yes"/></svg>In the browser</td></tr>
+        <tr><th scope="row"><svg><use href="#droid"/></svg>Android phone</th><td><svg class="ok"><use href="#yes"/></svg>With the app</td><td><svg class="ok"><use href="#yes"/></svg>App or browser</td></tr>
+        <tr><th scope="row"><svg><use href="#phone"/></svg>iPhone</th><td>Not possible</td><td><svg class="ok"><use href="#yes"/></svg>In the browser</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="privacy" class="split">
+    <h2>Private by design, and honest about the limits</h2>
+    <div>
+      <p>A device can join only with the 6-digit PIN inside the QR code. Guessing is blocked after a few wrong tries. Make a new PIN at any time to disconnect everybody.</p>
+      <p><strong>Traffic is not encrypted.</strong> At home that is fine. On a network you share with strangers, such as a café, use a phone hotspot with a password for private files.</p>
+    </div>
+  </section>
+
+  <section id="download" class="get">
+    <h2>Get LocalDrop</h2>
+    <div class="cards">
+      <article>
+        <svg class="os"><use href="#win"/></svg>
+        <h3>Windows</h3>
+        <p>Windows 10 and 11, 64-bit. Installs for you only, no administrator needed.</p>
+        <a class="button" href="downloads/LocalDrop-Setup.exe" download>Download installer</a>
+        <span class="note">Version 1.0.0</span>
+      </article>
+      <article>
+        <svg class="os"><use href="#droid"/></svg>
+        <h3>Android</h3>
+        <p>Android 8 and later. Shares in the background, even with the screen off.</p>
+        <a class="button" href="downloads/LocalDrop.apk" download>Download APK</a>
+        <span class="note">Version 1.0.0</span>
+      </article>
+      <article>
+        <svg class="os"><use href="#phone"/></svg>
+        <h3>iPhone</h3>
+        <p>Nothing to install. Start LocalDrop on a PC or an Android phone and scan its code with the Camera app.</p>
+        <a class="button quiet" href="#how">See how it works</a>
+      </article>
+    </div>
+  </section>
+
+  <section id="help" class="split">
+    <h2>Questions and fixes</h2>
+    <div>
+      <details><summary>Windows says “Windows protected your PC”</summary><p>LocalDrop is not signed with a paid certificate yet, so Windows does not know it. If you downloaded it from this page, choose “More info”, then “Run anyway”. You can compare the file with the <a href="downloads/SHA256SUMS.txt">published checksums</a>.</p></details>
+      <details><summary>Android asks about installing unknown apps</summary><p>The app is not in the Play Store yet, so Android asks once whether your browser may install apps. Allow it and install LocalDrop. You can turn the permission off again afterwards.</p></details>
+      <details><summary>The other device cannot open the page</summary><ul>
+        <li>Check that both devices are on the same Wi-Fi name. A guest network often keeps devices apart.</li>
+        <li>On the PC, allow LocalDrop when Windows Firewall asks. If you clicked Cancel, open “Allow an app through Windows Firewall” and tick LocalDrop for the kind of network you are on.</li>
+        <li>Turn off a VPN on both devices.</li>
+        <li>Still nothing? Use a phone hotspot. It works almost everywhere.</li></ul></details>
+      <details><summary>The transfer stopped when the phone went dark</summary><p>Phones pause a browser page when the screen is off. Keep the page open while sending. After a break the upload starts again by itself. The Android app keeps running in the background while it shares.</p></details>
+      <details><summary>Where are my files?</summary><p>On Windows and in the Android app: Downloads, then LocalDrop. On an iPhone: the Files app, in Downloads.</p></details>
+      <details><summary>Is there really no size limit?</summary><p>Not in the app. The receiving device needs enough free space. An Android phone that shares keeps a second copy in the app until you remove it there.</p></details>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span class="brand"><img src="assets/icon.svg" alt="" width="24" height="24">LocalDrop</span>
+  <a href="#download">Download</a><a href="#help">Help</a><a href="https://github.com/MK-146/Local-Drop">Source code</a><a href="https://github.com/MK-146/Local-Drop/issues">Report a problem</a>
+</footer>
+
+<div id="started" role="status" hidden><div><b></b><span></span></div><button type="button" aria-label="Close">Close</button></div>
+
+<script>
+{
+  const ua = navigator.userAgent;
+  const os = /Android/.test(ua) ? 'android' : /iPhone|iPad/.test(ua) ? 'ios' : 'windows';
+  const buttons = [...document.querySelectorAll('.hero .button')];
+  // The button for the visitor's own device comes first
+  if (os === 'android') {
+    buttons[0].before(buttons[1]);
+    buttons[0].classList.add('quiet');
+    buttons[1].classList.remove('quiet');
+  }
+  if (os === 'ios') document.getElementById('osNote').textContent = 'On this iPhone you need no app. Start LocalDrop on a PC or an Android phone, then scan its code with the Camera.';
+
+  const box = document.getElementById('started');
+  for (const a of document.querySelectorAll('a[download]')) {
+    a.addEventListener('click', () => {
+      const apk = a.href.endsWith('.apk');
+      box.querySelector('b').textContent = 'Your download has started';
+      box.querySelector('span').textContent = apk
+        ? 'Open LocalDrop.apk when it is done, and allow the installation if Android asks.'
+        : 'Open LocalDrop-Setup.exe from your Downloads folder when it is done.';
+      box.hidden = false;
+    });
+  }
+  box.querySelector('button').addEventListener('click', () => { box.hidden = true; });
+}
+</script>
+</body>
+</html>

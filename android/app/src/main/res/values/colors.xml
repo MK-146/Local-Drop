@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#0A0E1A</color>
+    <color name="card_dark">#131A2B</color>
+    <color name="card_border">#26314A</color>
+    <color name="surface_dark">#1C2539</color>
+    <color name="tab_selected">#33415F</color>
+    <color name="accent_blue">#2F6FED</color>
+    <color name="accent_text">#8AB4FF</color>
+    <color name="accent_blue_soft">#262F6FED</color>
+    <color name="success_green">#34D399</color>
+    <color name="danger_red">#FF7A7A</color>
+    <color name="text_primary">#F4F7FF</color>
+    <color name="text_secondary">#A7B3CC</color>
+    <color name="text_muted">#8A97B3</color>
+    <color name="white">#FFFFFF</color>
+</resources>

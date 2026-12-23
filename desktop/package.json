@@ -1,0 +1,11 @@
+{
+  "name": "localdrop-desktop-tools",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pins the Tauri CLI used to build the installers",
+  "scripts": {
+    "build": "tauri build",
+    "dev": "tauri dev"
+  },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}

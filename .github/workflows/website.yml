@@ -16,6 +16,12 @@ jobs:
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      # The download buttons serve these files from the site itself. Needs a published release (a draft does not count).
+      - name: Get the installers from the newest release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --dir website/downloads --pattern LocalDrop-Setup.exe --pattern LocalDrop.apk --pattern SHA256SUMS.txt
+          cd website/downloads && sha256sum --check SHA256SUMS.txt
       - uses: actions/upload-pages-artifact@v5
         with: { path: website }
       - id: deploy

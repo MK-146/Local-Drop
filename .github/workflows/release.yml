@@ -50,9 +50,9 @@ jobs:
           LOCALDROP_STOREPASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           LOCALDROP_KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           LOCALDROP_KEYPASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-      - run: cp android/app/build/outputs/apk/release/localdrop-release.apk localdrop.apk
+      - run: cp android/app/build/outputs/apk/release/localdrop-release.apk LocalDrop.apk
       - uses: actions/upload-artifact@v7
-        with: { name: android-apk, path: localdrop.apk, if-no-files-found: error }
+        with: { name: android-apk, path: LocalDrop.apk, if-no-files-found: error }
 
   publish:
     needs: [test, android]
@@ -65,8 +65,8 @@ jobs:
       - run: |
           cd files
           mv *-setup.exe LocalDrop-Setup.exe
-          sha256sum LocalDrop-Setup.exe localdrop.apk > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "LocalDrop $GITHUB_REF_NAME" LocalDrop-Setup.exe localdrop.apk SHA256SUMS.txt
+          sha256sum LocalDrop-Setup.exe LocalDrop.apk > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --generate-notes --title "LocalDrop $GITHUB_REF_NAME" LocalDrop-Setup.exe LocalDrop.apk SHA256SUMS.txt
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}

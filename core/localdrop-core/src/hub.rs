@@ -13,7 +13,9 @@ use tokio::sync::mpsc::{channel, Sender};
 use tokio::sync::Notify;
 
 use crate::rooms::DEFAULT_ROOM_ID;
-use crate::security::{check_pin, client_ip, is_direct_localhost, parse_cookies, verify_session, PinCheck};
+use crate::security::{
+    check_pin, client_ip, is_direct_localhost, parse_cookies, verify_session, PinCheck,
+};
 use crate::{Config, SharedState};
 
 /// Messages waiting for one device. A device this far behind is disconnected instead of
@@ -44,8 +46,12 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// Browsers always send Origin; it must match this host (or an allowed origin).
 /// Clients without Origin (apps, CLI) are allowed.
 pub fn is_allowed_origin(config: &Config, headers: &HeaderMap) -> bool {
-    let Some(origin) = header_str(headers, "origin") else { return true };
-    let Some((scheme, rest)) = origin.split_once("://") else { return false };
+    let Some(origin) = header_str(headers, "origin") else {
+        return true;
+    };
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return false;
     }
@@ -54,7 +60,7 @@ pub fn is_allowed_origin(config: &Config, headers: &HeaderMap) -> bool {
         return false;
     }
     let origin_full = format!("{}://{}", scheme.to_lowercase(), origin_host);
-    if config.allowed_origins.iter().any(|o| *o == origin_full) {
+    if config.allowed_origins.contains(&origin_full) {
         return true;
     }
 
@@ -75,7 +81,7 @@ pub fn is_allowed_origin(config: &Config, headers: &HeaderMap) -> bool {
             allowed.push(rest.split('/').next().unwrap_or("").to_lowercase());
         }
     }
-    allowed.iter().any(|h| *h == origin_host)
+    allowed.contains(&origin_host)
 }
 
 pub fn detect_device(ua: &str) -> (&'static str, &'static str) {
@@ -112,13 +118,20 @@ fn direct(event: &str, data: Option<Value>) -> Message {
 }
 
 /// Runs one WebSocket connection until it closes.
-pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAddr, headers: HeaderMap, requested_room: Option<String>) {
+pub async fn handle_socket(
+    state: SharedState,
+    socket: WebSocket,
+    peer: SocketAddr,
+    headers: HeaderMap,
+    requested_room: Option<String>,
+) {
     let client_id = uuid::Uuid::new_v4().to_string();
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = channel::<Message>(QUEUE);
     let overflow = Arc::new(Notify::new());
 
-    let (default_name, default_type) = detect_device(header_str(&headers, "user-agent").unwrap_or(""));
+    let (default_name, default_type) =
+        detect_device(header_str(&headers, "user-agent").unwrap_or(""));
     state.clients.lock().unwrap().insert(
         client_id.clone(),
         WsClient {
@@ -141,19 +154,28 @@ pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAd
 
     let config = &state.config;
     let cookies = parse_cookies(&headers);
-    let cookie_payload = || verify_session(&config.session_secret, cookies.get(&config.cookie_name));
+    let cookie_payload =
+        || verify_session(&config.session_secret, cookies.get(&config.cookie_name));
 
     // Auto-auth on connect: cookie (matching ?room= if given), else localhost trust
     if let Some(p) = cookie_payload() {
         let ok = {
             let rooms = state.rooms.lock().unwrap();
-            rooms.get(&p.room_id).map(|r| r.session_version == p.v).unwrap_or(false)
-        } && requested_room.as_deref().map(|r| r == p.room_id).unwrap_or(true);
+            rooms
+                .get(&p.room_id)
+                .map(|r| r.session_version == p.v)
+                .unwrap_or(false)
+        } && requested_room
+            .as_deref()
+            .map(|r| r == p.room_id)
+            .unwrap_or(true);
         if ok {
             state.authorize_socket(&client_id, &p.room_id, default_name, default_type);
         }
     } else if is_direct_localhost(config, &headers, peer) {
-        let target = requested_room.clone().or_else(|| (!config.public_mode).then(|| DEFAULT_ROOM_ID.to_string()));
+        let target = requested_room
+            .clone()
+            .or_else(|| (!config.public_mode).then(|| DEFAULT_ROOM_ID.to_string()));
         if let Some(target) = target {
             if state.rooms.lock().unwrap().get(&target).is_some() {
                 state.authorize_socket(&client_id, &target, default_name, default_type);
@@ -187,9 +209,18 @@ pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAd
     }
 
     // Cleanup
-    let room = state.clients.lock().unwrap().remove(&client_id).and_then(|c| c.room_id);
+    let room = state
+        .clients
+        .lock()
+        .unwrap()
+        .remove(&client_id)
+        .and_then(|c| c.room_id);
     if let Some(room_id) = room {
-        state.rooms.lock().unwrap().remove_device(&room_id, &client_id);
+        state
+            .rooms
+            .lock()
+            .unwrap()
+            .remove_device(&room_id, &client_id);
         state.sync_presence(&room_id);
     }
     drop(tx);
@@ -205,10 +236,15 @@ fn handle_text(
     cookie_payload: &dyn Fn() -> Option<crate::security::SessionPayload>,
     text: &str,
 ) {
-    let Ok(parsed) = serde_json::from_str::<Value>(text) else { return };
+    let Ok(parsed) = serde_json::from_str::<Value>(text) else {
+        return;
+    };
     let event = parsed.get("event").and_then(|e| e.as_str()).unwrap_or("");
     let empty = json!({});
-    let data = parsed.get("data").filter(|d| d.is_object()).unwrap_or(&empty);
+    let data = parsed
+        .get("data")
+        .filter(|d| d.is_object())
+        .unwrap_or(&empty);
     let config = &state.config;
 
     match event {
@@ -220,14 +256,23 @@ fn handle_text(
             let pin = value_to_string(data.get("pin")).unwrap_or_default();
             let (default_name, default_type) = {
                 let clients = state.clients.lock().unwrap();
-                clients.get(client_id).map(|c| (c.default_name.clone(), c.default_type.clone())).unwrap_or_default()
+                clients
+                    .get(client_id)
+                    .map(|c| (c.default_name.clone(), c.default_type.clone()))
+                    .unwrap_or_default()
             };
-            let device_name = value_to_string(data.get("deviceName")).filter(|s| !s.is_empty()).unwrap_or(default_name);
-            let device_type = value_to_string(data.get("deviceType")).filter(|s| !s.is_empty()).unwrap_or(default_type);
+            let device_name = value_to_string(data.get("deviceName"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_name);
+            let device_type = value_to_string(data.get("deviceType"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or(default_type);
 
             let room = {
                 let rooms = state.rooms.lock().unwrap();
-                rooms.get(&target).map(|r| (r.id.clone(), r.pin.clone(), r.session_version))
+                rooms
+                    .get(&target)
+                    .map(|r| (r.id.clone(), r.pin.clone(), r.session_version))
             };
 
             let cookie_ok = match (&room, cookie_payload()) {
@@ -240,7 +285,13 @@ fn handle_text(
             let mut pin_ok = false;
             if !cookie_ok && !local_ok && !pin.is_empty() {
                 let ip = client_ip(config, headers, peer);
-                match check_pin(&state.pin_limiter, &ip, room.as_ref().map(|r| (r.0.as_str(), r.1.as_str())), &target, &pin) {
+                match check_pin(
+                    &state.pin_limiter,
+                    &ip,
+                    room.as_ref().map(|r| (r.0.as_str(), r.1.as_str())),
+                    &target,
+                    &pin,
+                ) {
                     PinCheck::Ok => pin_ok = true,
                     PinCheck::Wrong => {}
                     PinCheck::Limited { retry_after_sec } => {
@@ -263,7 +314,10 @@ fn handle_text(
                     let _ = tx.try_send(direct("auth_success", Some(json!({ "roomId": room_id }))));
                 }
                 _ => {
-                    let _ = tx.try_send(direct("auth_failed", Some(json!({ "error": "Invalid room or PIN" }))));
+                    let _ = tx.try_send(direct(
+                        "auth_failed",
+                        Some(json!({ "error": "Invalid room or PIN" })),
+                    ));
                 }
             }
         }
@@ -271,14 +325,27 @@ fn handle_text(
             let (authorized, room_id, default_name, default_type) = {
                 let clients = state.clients.lock().unwrap();
                 match clients.get(client_id) {
-                    Some(c) => (c.authorized, c.room_id.clone(), c.default_name.clone(), c.default_type.clone()),
+                    Some(c) => (
+                        c.authorized,
+                        c.room_id.clone(),
+                        c.default_name.clone(),
+                        c.default_type.clone(),
+                    ),
                     None => return,
                 }
             };
             if let (true, Some(room_id)) = (authorized, room_id) {
-                let name = value_to_string(data.get("deviceName")).filter(|s| !s.is_empty()).unwrap_or(default_name);
-                let kind = value_to_string(data.get("deviceType")).filter(|s| !s.is_empty()).unwrap_or(default_type);
-                state.rooms.lock().unwrap().set_device(&room_id, client_id, &name, &kind);
+                let name = value_to_string(data.get("deviceName"))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(default_name);
+                let kind = value_to_string(data.get("deviceType"))
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(default_type);
+                state
+                    .rooms
+                    .lock()
+                    .unwrap()
+                    .set_device(&room_id, client_id, &name, &kind);
                 state.sync_presence(&room_id);
             }
         }

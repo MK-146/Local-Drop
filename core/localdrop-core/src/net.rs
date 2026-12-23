@@ -15,8 +15,28 @@ pub struct NetAddress {
 
 /// Adapters a phone on the same Wi-Fi cannot reach: virtual machines, containers, VPNs.
 const VIRTUAL: [&str; 22] = [
-    "vethernet", "virtualbox", "vmware", "vmnet", "docker", "wsl", "hyper-v", "tailscale", "zerotier", "wireguard", "openvpn",
-    "vpn", "tap-", "tun", "utun", "veth", "virbr", "br-", "loopback", "bluetooth", "warp", "npcap",
+    "vethernet",
+    "virtualbox",
+    "vmware",
+    "vmnet",
+    "docker",
+    "wsl",
+    "hyper-v",
+    "tailscale",
+    "zerotier",
+    "wireguard",
+    "openvpn",
+    "vpn",
+    "tap-",
+    "tun",
+    "utun",
+    "veth",
+    "virbr",
+    "br-",
+    "loopback",
+    "bluetooth",
+    "warp",
+    "npcap",
 ];
 
 /// Higher = more likely the address a phone can open.
@@ -33,7 +53,12 @@ fn score(name: &str, ip: std::net::Ipv4Addr, route_ip: Option<std::net::Ipv4Addr
     if route_ip == Some(ip) {
         s += 40;
     }
-    if ["wi-fi", "wifi", "wireless", "wlan", "wlp", "hotspot", "ethernet", "eth", "enp", "en0"].iter().any(|k| name.contains(k)) {
+    if [
+        "wi-fi", "wifi", "wireless", "wlan", "wlp", "hotspot", "ethernet", "eth", "enp", "en0",
+    ]
+    .iter()
+    .any(|k| name.contains(k))
+    {
         s += 20;
     }
     if o[0] == 192 && o[1] == 168 && o[2] == 137 {
@@ -65,7 +90,14 @@ pub fn network_addresses() -> Vec<NetAddress> {
             // 169.254.x.x means the adapter has no network
             std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => {
                 let s = score(&i.name, v4, route);
-                Some((s, NetAddress { interface: i.name.clone(), ip: v4.to_string(), is_preferred: s > 0 }))
+                Some((
+                    s,
+                    NetAddress {
+                        interface: i.name.clone(),
+                        ip: v4.to_string(),
+                        is_preferred: s > 0,
+                    },
+                ))
             }
             _ => None,
         })
@@ -81,7 +113,11 @@ pub fn hostname() -> String {
 fn qr_matrix(content: &str) -> Option<(usize, Vec<bool>)> {
     let code = QrCode::new(content.as_bytes()).ok()?;
     let width = code.width();
-    let dark = code.to_colors().into_iter().map(|c| c == Color::Dark).collect();
+    let dark = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == Color::Dark)
+        .collect();
     Some((width, dark))
 }
 
@@ -98,7 +134,10 @@ pub fn qr_data_url(content: &str) -> Option<String> {
     for y in 0..size {
         for x in 0..size {
             let (mx, my) = (x / scale, y / scale);
-            let is_dark = mx >= MARGIN && my >= MARGIN && mx < MARGIN + width && my < MARGIN + width
+            let is_dark = mx >= MARGIN
+                && my >= MARGIN
+                && mx < MARGIN + width
+                && my < MARGIN + width
                 && dark[(my - MARGIN) * width + (mx - MARGIN)];
             pixels[y * size + x] = if is_dark { 1 } else { 0 };
         }
@@ -113,14 +152,21 @@ pub fn qr_data_url(content: &str) -> Option<String> {
         let mut writer = enc.write_header().ok()?;
         writer.write_image_data(&pixels).ok()?;
     }
-    Some(format!("data:image/png;base64,{}", STANDARD.encode(png_bytes)))
+    Some(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png_bytes)
+    ))
 }
 
 /// QR code as text for a terminal (two rows per character).
 pub fn qr_terminal(content: &str) -> Option<String> {
     let (width, dark) = qr_matrix(content)?;
     let at = |x: isize, y: isize| -> bool {
-        x >= 0 && y >= 0 && (x as usize) < width && (y as usize) < width && dark[y as usize * width + x as usize]
+        x >= 0
+            && y >= 0
+            && (x as usize) < width
+            && (y as usize) < width
+            && dark[y as usize * width + x as usize]
     };
     let mut out = String::new();
     let m = 2isize;
@@ -154,7 +200,10 @@ mod tests {
         assert!(wifi > score("vEthernet (WSL)", ip("172.20.0.1"), None));
         assert!(wifi > score("Ethernet 2", ip("192.168.56.1"), None));
         // A full-tunnel VPN owns the default route, but phones are still on the Wi-Fi
-        assert!(score("Wi-Fi", ip("192.168.1.5"), None) > score("WireGuard Tunnel", ip("10.8.0.2"), Some(ip("10.8.0.2"))));
+        assert!(
+            score("Wi-Fi", ip("192.168.1.5"), None)
+                > score("WireGuard Tunnel", ip("10.8.0.2"), Some(ip("10.8.0.2")))
+        );
         // Offline: only the PC's own hotspot
         assert!(score("Local Area Connection* 10", ip("192.168.137.1"), None) > 0);
     }

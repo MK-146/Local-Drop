@@ -32,22 +32,40 @@ async fn main() {
     };
 
     println!("\n========================================================");
-    println!("   LocalDrop server (Rust) - {}", if public_mode { "Public Multi-Room Mode" } else { "Offline LAN Mode" });
+    println!(
+        "   LocalDrop server (Rust) - {}",
+        if public_mode {
+            "Public Multi-Room Mode"
+        } else {
+            "Offline LAN Mode"
+        }
+    );
     println!("========================================================");
 
     if public_mode {
         println!("Listening on port:  {port}");
         println!("Localhost bypass:   DISABLED (Public Mode)");
-        println!("Max file size:      {}", format_bytes(state.config.max_file_size_bytes));
-        println!("File auto-delete:   {} minutes", state.config.file_ttl_ms / 60_000);
+        println!(
+            "Max file size:      {}",
+            format_bytes(state.config.max_file_size_bytes)
+        );
+        println!(
+            "File auto-delete:   {} minutes",
+            state.config.file_ttl_ms / 60_000
+        );
     } else {
         let (pin, dir) = {
             let rooms = state.rooms.lock().unwrap();
-            let main = rooms.get(DEFAULT_ROOM_ID).expect("LAN mode always has the main room");
+            let main = rooms
+                .get(DEFAULT_ROOM_ID)
+                .expect("LAN mode always has the main room");
             (main.pin.clone(), main.dir.clone())
         };
         let addresses = network_addresses();
-        let primary = addresses.first().map(|a| a.ip.clone()).unwrap_or_else(|| "127.0.0.1".into());
+        let primary = addresses
+            .first()
+            .map(|a| a.ip.clone())
+            .unwrap_or_else(|| "127.0.0.1".into());
         let pair_url = format!("http://{primary}:{port}/#pin={pin}");
 
         println!("Files saved in:     {}", dir.display());

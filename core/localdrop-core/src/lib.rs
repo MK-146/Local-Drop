@@ -67,8 +67,14 @@ impl AppState {
         let rooms = RoomManager::new(&config)?;
         storage::remove_stale_parts(&config.received_dir);
         Ok(Arc::new(AppState {
-            pin_limiter: RateLimiter::new(config.pin_rate_limit_max, config.pin_rate_limit_window_ms),
-            create_limiter: RateLimiter::new(config.room_create_rate_limit_max, config.room_create_rate_limit_window_ms),
+            pin_limiter: RateLimiter::new(
+                config.pin_rate_limit_max,
+                config.pin_rate_limit_window_ms,
+            ),
+            create_limiter: RateLimiter::new(
+                config.room_create_rate_limit_max,
+                config.room_create_rate_limit_window_ms,
+            ),
             rooms: Mutex::new(rooms),
             clients: Mutex::new(HashMap::new()),
             in_flight_bytes: AtomicU64::new(0),
@@ -99,7 +105,11 @@ impl AppState {
             rooms.devices(room_id)
         };
         let count = devices.len();
-        self.broadcast(room_id, "room_devices", json!({ "count": count, "devices": devices }));
+        self.broadcast(
+            room_id,
+            "room_devices",
+            json!({ "count": count, "devices": devices }),
+        );
         self.broadcast(room_id, "client_count", json!({ "count": count }));
     }
 
@@ -112,7 +122,10 @@ impl AppState {
                 .filter(|(_, c)| c.authorized && c.room_id.as_deref() == Some(room_id))
                 .map(|(id, c)| {
                     c.authorized = false;
-                    c.send_text(json!({ "event": "pin_changed", "data": { "roomId": room_id } }).to_string());
+                    c.send_text(
+                        json!({ "event": "pin_changed", "data": { "roomId": room_id } })
+                            .to_string(),
+                    );
                     id.clone()
                 })
                 .collect()
@@ -124,10 +137,18 @@ impl AppState {
     }
 
     /// Authorize a socket for a room (moving it out of its previous room if needed).
-    pub fn authorize_socket(&self, client_id: &str, room_id: &str, device_name: &str, device_type: &str) {
+    pub fn authorize_socket(
+        &self,
+        client_id: &str,
+        room_id: &str,
+        device_name: &str,
+        device_type: &str,
+    ) {
         let previous = {
             let mut clients = self.clients.lock().unwrap();
-            let Some(c) = clients.get_mut(client_id) else { return };
+            let Some(c) = clients.get_mut(client_id) else {
+                return;
+            };
             let prev = c.room_id.clone().filter(|r| r != room_id);
             c.authorized = true;
             c.room_id = Some(room_id.to_string());
@@ -137,7 +158,10 @@ impl AppState {
             self.rooms.lock().unwrap().remove_device(&old, client_id);
             self.sync_presence(&old);
         }
-        self.rooms.lock().unwrap().set_device(room_id, client_id, device_name, device_type);
+        self.rooms
+            .lock()
+            .unwrap()
+            .set_device(room_id, client_id, device_name, device_type);
         self.sync_presence(room_id);
     }
 
@@ -147,8 +171,14 @@ impl AppState {
         self.create_limiter.prune();
         let now = now_ms();
 
-        let targets: Vec<(String, std::path::PathBuf)> =
-            self.rooms.lock().unwrap().rooms.values().map(|r| (r.id.clone(), r.dir.clone())).collect();
+        let targets: Vec<(String, std::path::PathBuf)> = self
+            .rooms
+            .lock()
+            .unwrap()
+            .rooms
+            .values()
+            .map(|r| (r.id.clone(), r.dir.clone()))
+            .collect();
 
         if self.config.file_ttl_ms > 0 {
             for (room_id, dir) in &targets {
@@ -163,7 +193,11 @@ impl AppState {
             let idle: Vec<String> = rooms
                 .rooms
                 .values()
-                .filter(|r| !r.is_default && r.devices.is_empty() && now.saturating_sub(r.last_activity_at) > self.config.room_idle_ttl_ms)
+                .filter(|r| {
+                    !r.is_default
+                        && r.devices.is_empty()
+                        && now.saturating_sub(r.last_activity_at) > self.config.room_idle_ttl_ms
+                })
                 .map(|r| r.id.clone())
                 .collect();
             for id in idle {
@@ -191,5 +225,9 @@ pub fn build(config: Config) -> std::io::Result<(Router, SharedState)> {
 
 /// Serve until the listener fails or the future is dropped.
 pub async fn serve(listener: TcpListener, app: Router) -> std::io::Result<()> {
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
 }

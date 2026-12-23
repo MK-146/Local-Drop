@@ -67,18 +67,28 @@ impl Config {
         let get = |k: &str| env.get(k);
         let public_mode = parse_bool(get("PUBLIC_MODE"), false);
 
-        let max_file_mb: u64 = parse_num(get("MAX_FILE_SIZE_MB"), if public_mode { 100 } else { 0 });
-        let max_total_mb: u64 = parse_num(get("MAX_TOTAL_STORAGE_MB"), if public_mode { 500 } else { 0 });
+        let max_file_mb: u64 =
+            parse_num(get("MAX_FILE_SIZE_MB"), if public_mode { 100 } else { 0 });
+        let max_total_mb: u64 = parse_num(
+            get("MAX_TOTAL_STORAGE_MB"),
+            if public_mode { 500 } else { 0 },
+        );
         let pin_max: u32 = parse_num(get("PIN_RATE_LIMIT_MAX"), 8);
         let pin_window: u64 = parse_num(get("PIN_RATE_LIMIT_WINDOW_MS"), 5 * 60 * 1000);
 
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let abs = |p: &str| {
             let pb = PathBuf::from(p);
-            if pb.is_absolute() { pb } else { cwd.join(pb) }
+            if pb.is_absolute() {
+                pb
+            } else {
+                cwd.join(pb)
+            }
         };
 
-        let state_file = get("STATE_FILE").filter(|s| !s.trim().is_empty() && !public_mode).map(|s| abs(s.trim()));
+        let state_file = get("STATE_FILE")
+            .filter(|s| !s.trim().is_empty() && !public_mode)
+            .map(|s| abs(s.trim()));
         let saved = state_file.as_deref().and_then(crate::state_file::load);
         let session_secret = match get("SESSION_SECRET").filter(|s| !s.is_empty()) {
             Some(s) => s.as_bytes().to_vec(),
@@ -88,7 +98,9 @@ impl Config {
                 b
             }),
         };
-        let env_pin = get("PIN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        let env_pin = get("PIN")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
         // A PIN set to something else than last time revokes devices paired with the old one
         let session_version = match (&saved, &env_pin) {
             (Some(s), Some(p)) if *p != s.pin => s.session_version + 1,
@@ -99,7 +111,11 @@ impl Config {
         Config {
             port: parse_num(get("PORT"), 5050),
             public_mode,
-            local_dev_trust: if public_mode { false } else { parse_bool(get("LOCAL_DEV_TRUST"), true) },
+            local_dev_trust: if public_mode {
+                false
+            } else {
+                parse_bool(get("LOCAL_DEV_TRUST"), true)
+            },
             trust_proxy: parse_num(get("TRUST_PROXY"), if public_mode { 1 } else { 0 }),
             public_url: get("PUBLIC_URL")
                 .map(|s| s.trim().trim_end_matches('/').to_string())
@@ -116,19 +132,38 @@ impl Config {
             session_secret,
             state_file,
             session_version,
-            received_dir: abs(get("RECEIVED_DIR").map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("received_files")),
-            web_ui_dir: abs(get("WEB_UI_DIR").map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("web-ui")),
+            received_dir: abs(get("RECEIVED_DIR")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("received_files")),
+            web_ui_dir: abs(get("WEB_UI_DIR")
+                .map(String::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("web-ui")),
             disk_buffer_size: 4 * 1024 * 1024,
             // "Unlimited" per file is capped at 100 GB, as in legacy-node
-            max_file_size_bytes: if max_file_mb > 0 { max_file_mb * MB } else { 100 * 1024 * MB },
+            max_file_size_bytes: if max_file_mb > 0 {
+                max_file_mb * MB
+            } else {
+                100 * 1024 * MB
+            },
             max_total_storage_bytes: max_total_mb * MB,
             max_files_per_upload: parse_num(get("MAX_FILES_PER_UPLOAD"), 50),
-            file_ttl_ms: parse_num::<u64>(get("FILE_TTL_MINUTES"), if public_mode { 30 } else { 0 }) * 60_000,
-            room_idle_ttl_ms: parse_num::<u64>(get("ROOM_IDLE_TTL_MINUTES"), if public_mode { 120 } else { 0 }) * 60_000,
+            file_ttl_ms: parse_num::<u64>(
+                get("FILE_TTL_MINUTES"),
+                if public_mode { 30 } else { 0 },
+            ) * 60_000,
+            room_idle_ttl_ms: parse_num::<u64>(
+                get("ROOM_IDLE_TTL_MINUTES"),
+                if public_mode { 120 } else { 0 },
+            ) * 60_000,
             pin_rate_limit_max: pin_max,
             pin_rate_limit_window_ms: pin_window,
             room_create_rate_limit_max: parse_num(get("ROOM_CREATE_RATE_LIMIT_MAX"), pin_max),
-            room_create_rate_limit_window_ms: parse_num(get("ROOM_CREATE_RATE_LIMIT_WINDOW_MS"), pin_window),
+            room_create_rate_limit_window_ms: parse_num(
+                get("ROOM_CREATE_RATE_LIMIT_WINDOW_MS"),
+                pin_window,
+            ),
             cookie_name: "localdrop_session".to_string(),
         }
     }

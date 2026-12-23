@@ -58,7 +58,11 @@ impl FileInfo {
             is_video: matches!(ext, "mp4" | "webm" | "mkv" | "mov" | "avi"),
             is_audio: matches!(ext, "mp3" | "wav" | "ogg" | "m4a" | "flac" | "aac"),
             is_pdf: with_pdf.then_some(ext == "pdf"),
-            url: format!("/api/download/{}?room={}", encode_uri_component(name), encode_uri_component(room_id)),
+            url: format!(
+                "/api/download/{}?room={}",
+                encode_uri_component(name),
+                encode_uri_component(room_id)
+            ),
         }
     }
 }
@@ -73,7 +77,9 @@ fn mtime_ms(meta: &fs::Metadata) -> u64 {
 
 /// Files in a room folder, newest first. Skips hidden files and the `_rooms` folder.
 pub fn list_room_files(room: &Room) -> Vec<FileInfo> {
-    let Ok(entries) = fs::read_dir(&room.dir) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(&room.dir) else {
+        return Vec::new();
+    };
     let mut files: Vec<FileInfo> = entries
         .filter_map(|e| e.ok())
         .filter_map(|e| {
@@ -85,7 +91,13 @@ pub fn list_room_files(room: &Room) -> Vec<FileInfo> {
             if !meta.is_file() {
                 return None;
             }
-            Some(FileInfo::new(&name, meta.len(), mtime_ms(&meta), &room.id, true))
+            Some(FileInfo::new(
+                &name,
+                meta.len(),
+                mtime_ms(&meta),
+                &room.id,
+                true,
+            ))
         })
         .collect();
     files.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
@@ -94,7 +106,9 @@ pub fn list_room_files(room: &Room) -> Vec<FileInfo> {
 
 /// Total bytes under a folder (recursive), skipping hidden entries.
 pub fn directory_size(dir: &Path) -> u64 {
-    let Ok(entries) = fs::read_dir(dir) else { return 0 };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
     entries
         .filter_map(|e| e.ok())
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
@@ -118,9 +132,21 @@ pub struct PartFile {
 
 impl PartFile {
     pub fn create(dir: &Path) -> io::Result<(PartFile, fs::File)> {
-        let path = dir.join(format!("{PART_PREFIX}{}{PART_SUFFIX}", uuid::Uuid::new_v4()));
-        let file = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-        Ok((PartFile { path, committed: false }, file))
+        let path = dir.join(format!(
+            "{PART_PREFIX}{}{PART_SUFFIX}",
+            uuid::Uuid::new_v4()
+        ));
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        Ok((
+            PartFile {
+                path,
+                committed: false,
+            },
+            file,
+        ))
     }
 
     /// Give the finished file its real name: "name.ext", then "name (1).ext", ...
@@ -146,7 +172,10 @@ impl PartFile {
         let target = dir.join(&name);
         fs::rename(&self.path, &target)?;
         self.committed = true;
-        Ok((name, fs::metadata(&target).map(|m| mtime_ms(&m)).unwrap_or(0)))
+        Ok((
+            name,
+            fs::metadata(&target).map(|m| mtime_ms(&m)).unwrap_or(0),
+        ))
     }
 }
 
@@ -161,15 +190,24 @@ impl Drop for PartFile {
 /// Remove uploads that a crash or power cut left behind. Recent ones may belong to
 /// another running server, so they stay.
 pub fn remove_stale_parts(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.filter_map(|e| e.ok()) {
         let name = e.file_name().to_string_lossy().into_owned();
         if name == "_rooms" {
-            for room in fs::read_dir(e.path()).into_iter().flatten().filter_map(|r| r.ok()) {
+            for room in fs::read_dir(e.path())
+                .into_iter()
+                .flatten()
+                .filter_map(|r| r.ok())
+            {
                 remove_stale_parts(&room.path());
             }
         } else if name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX) {
-            let age = e.metadata().map(|m| crate::security::now_ms().saturating_sub(mtime_ms(&m))).unwrap_or(0);
+            let age = e
+                .metadata()
+                .map(|m| crate::security::now_ms().saturating_sub(mtime_ms(&m)))
+                .unwrap_or(0);
             if age > 60 * 60 * 1000 {
                 let _ = fs::remove_file(e.path());
             }
@@ -179,7 +217,9 @@ pub fn remove_stale_parts(dir: &Path) {
 
 /// Delete files older than `ttl_ms` in a room folder. Returns deleted names.
 pub fn delete_expired_files(dir: &Path, ttl_ms: u64, now_ms: u64) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else { return Vec::new() };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
     let mut deleted = Vec::new();
     for e in entries.filter_map(|e| e.ok()) {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -187,7 +227,10 @@ pub fn delete_expired_files(dir: &Path, ttl_ms: u64, now_ms: u64) -> Vec<String>
             continue;
         }
         let Ok(meta) = e.metadata() else { continue };
-        if meta.is_file() && now_ms.saturating_sub(mtime_ms(&meta)) > ttl_ms && fs::remove_file(e.path()).is_ok() {
+        if meta.is_file()
+            && now_ms.saturating_sub(mtime_ms(&meta)) > ttl_ms
+            && fs::remove_file(e.path()).is_ok()
+        {
             deleted.push(name);
         }
     }

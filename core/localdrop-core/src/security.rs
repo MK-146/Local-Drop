@@ -65,7 +65,11 @@ fn hmac_b64(secret: &[u8], data: &str) -> String {
 }
 
 pub fn sign_session(secret: &[u8], room_id: &str, version: u64) -> String {
-    let payload = SessionPayload { room_id: room_id.to_string(), v: version, iat: now_ms() };
+    let payload = SessionPayload {
+        room_id: room_id.to_string(),
+        v: version,
+        iat: now_ms(),
+    };
     let data = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&payload).expect("serializable"));
     let sig = hmac_b64(secret, &data);
     format!("{data}.{sig}")
@@ -89,7 +93,13 @@ pub fn is_request_https(headers: &HeaderMap) -> bool {
     headers
         .get("x-forwarded-proto")
         .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(',').next().unwrap_or("").trim().eq_ignore_ascii_case("https"))
+        .map(|v| {
+            v.split(',')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("https")
+        })
         .unwrap_or(false)
 }
 
@@ -101,7 +111,14 @@ pub fn session_cookie(config: &Config, headers: &HeaderMap, room_id: &str, versi
         "HttpOnly".into(),
         "SameSite=Lax".into(),
         // Paired phones are remembered for 30 days when the PIN itself is remembered
-        format!("Max-Age={}", if config.state_file.is_some() { 30 * 86_400 } else { 86_400 }),
+        format!(
+            "Max-Age={}",
+            if config.state_file.is_some() {
+                30 * 86_400
+            } else {
+                86_400
+            }
+        ),
     ];
     if is_request_https(headers) {
         parts.push("Secure".into());
@@ -143,7 +160,10 @@ pub fn is_direct_localhost(config: &Config, headers: &HeaderMap, peer: SocketAdd
     if config.public_mode || !config.local_dev_trust {
         return false;
     }
-    if header_present(headers, "x-forwarded-for") || header_present(headers, "forwarded") || header_present(headers, "cf-connecting-ip") {
+    if header_present(headers, "x-forwarded-for")
+        || header_present(headers, "forwarded")
+        || header_present(headers, "cf-connecting-ip")
+    {
         return false;
     }
     // The browser on this PC also runs other people's pages. Refuse the ones that reach us
@@ -152,24 +172,41 @@ pub fn is_direct_localhost(config: &Config, headers: &HeaderMap, peer: SocketAdd
     if !get("host").map(is_loopback_host).unwrap_or(false) {
         return false;
     }
-    if !matches!(get("sec-fetch-site"), None | Some("same-origin") | Some("none")) {
+    if !matches!(
+        get("sec-fetch-site"),
+        None | Some("same-origin") | Some("none")
+    ) {
         return false;
     }
     match peer.ip() {
         IpAddr::V4(v4) => v4.is_loopback(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.to_ipv4_mapped().map(|m| m.is_loopback()).unwrap_or(false),
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6
+                    .to_ipv4_mapped()
+                    .map(|m| m.is_loopback())
+                    .unwrap_or(false)
+        }
     }
 }
 
 /// Client IP for rate limiting. Mirrors Express "trust proxy N hops".
 pub fn client_ip(config: &Config, headers: &HeaderMap, peer: SocketAddr) -> String {
     let socket_ip = match peer.ip() {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)).to_string(),
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6))
+            .to_string(),
         ip => ip.to_string(),
     };
     if config.trust_proxy > 0 {
         if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-            let mut chain: Vec<String> = xff.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            let mut chain: Vec<String> = xff
+                .split(',')
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .collect();
             chain.push(socket_ip);
             let idx = chain.len().saturating_sub(1 + config.trust_proxy);
             return chain[idx].clone();
@@ -181,7 +218,10 @@ pub fn client_ip(config: &Config, headers: &HeaderMap, peer: SocketAddr) -> Stri
 // ---------- Validation ----------
 
 pub fn is_valid_room_id(id: &str) -> bool {
-    (3..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    (3..=24).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 /// Reduce to a safe base name for looking up a stored file. Empty string = rejected.
@@ -215,9 +255,16 @@ pub fn storage_filename(name: &str) -> String {
         return String::new();
     }
     // Hidden files and our private-rooms folder are never listed, so the file would seem lost
-    let device = out.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let device = out
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
     let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")) && device.as_bytes()[3].is_ascii_digit());
+        || (device.len() == 4
+            && (device.starts_with("COM") || device.starts_with("LPT"))
+            && device.as_bytes()[3].is_ascii_digit());
     if out.starts_with('.') || out == "_rooms" || reserved {
         out.insert(0, '_');
     }
@@ -290,7 +337,10 @@ pub fn pins_match(candidate: &str, actual: &str) -> bool {
     }
     let a = Sha256::digest(candidate.trim().as_bytes());
     let b = Sha256::digest(actual.as_bytes());
-    a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 pub struct RateLimiter {
@@ -306,7 +356,11 @@ pub enum RateCheck {
 
 impl RateLimiter {
     pub fn new(max_attempts: u32, window_ms: u64) -> Self {
-        Self { max_attempts, window: Duration::from_millis(window_ms), buckets: Mutex::new(HashMap::new()) }
+        Self {
+            max_attempts,
+            window: Duration::from_millis(window_ms),
+            buckets: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn check(&self, key: &str) -> RateCheck {
@@ -318,7 +372,9 @@ impl RateLimiter {
         }
         if entry.0 >= self.max_attempts {
             let secs = entry.1.saturating_duration_since(now).as_secs_f64().ceil() as u64;
-            return RateCheck::Limited { retry_after_sec: secs.max(1) };
+            return RateCheck::Limited {
+                retry_after_sec: secs.max(1),
+            };
         }
         RateCheck::Allowed
     }
@@ -339,7 +395,10 @@ impl RateLimiter {
 
     pub fn prune(&self) {
         let now = Instant::now();
-        self.buckets.lock().unwrap().retain(|_, (_, reset_at)| now <= *reset_at);
+        self.buckets
+            .lock()
+            .unwrap()
+            .retain(|_, (_, reset_at)| now <= *reset_at);
     }
 }
 
@@ -352,7 +411,13 @@ pub enum PinCheck {
 /// The single place a PIN is checked. HTTP verify, X-Session-PIN and WebSocket auth
 /// all call this, so they share one counter per (client IP, room).
 /// `room` is `Some((room_id, actual_pin))` when the room exists.
-pub fn check_pin(limiter: &RateLimiter, ip: &str, room: Option<(&str, &str)>, requested_id: &str, candidate: &str) -> PinCheck {
+pub fn check_pin(
+    limiter: &RateLimiter,
+    ip: &str,
+    room: Option<(&str, &str)>,
+    requested_id: &str,
+    candidate: &str,
+) -> PinCheck {
     let key = format!("pin:{}:{}", ip, room.map(|r| r.0).unwrap_or(requested_id));
     if let RateCheck::Limited { retry_after_sec } = limiter.check(&key) {
         return PinCheck::Limited { retry_after_sec };
@@ -409,28 +474,70 @@ mod tests {
         let config = Config::from_map(&HashMap::new());
         let peer: SocketAddr = "127.0.0.1:1".parse().unwrap();
         let h = |pairs: &[(&'static str, &'static str)]| {
-            pairs.iter().map(|(k, v)| (axum::http::HeaderName::from_static(k), v.parse().unwrap())).collect::<HeaderMap>()
+            pairs
+                .iter()
+                .map(|(k, v)| (axum::http::HeaderName::from_static(k), v.parse().unwrap()))
+                .collect::<HeaderMap>()
         };
-        assert!(is_direct_localhost(&config, &h(&[("host", "localhost:5050"), ("sec-fetch-site", "same-origin")]), peer));
-        assert!(is_direct_localhost(&config, &h(&[("host", "[::1]:5050")]), peer));
-        assert!(!is_direct_localhost(&config, &h(&[("host", "evil.example:5050")]), peer));
-        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost.evil.example")]), peer));
-        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost:5050"), ("sec-fetch-site", "cross-site")]), peer));
-        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost")]), "192.168.1.5:1".parse().unwrap()));
+        assert!(is_direct_localhost(
+            &config,
+            &h(&[
+                ("host", "localhost:5050"),
+                ("sec-fetch-site", "same-origin")
+            ]),
+            peer
+        ));
+        assert!(is_direct_localhost(
+            &config,
+            &h(&[("host", "[::1]:5050")]),
+            peer
+        ));
+        assert!(!is_direct_localhost(
+            &config,
+            &h(&[("host", "evil.example:5050")]),
+            peer
+        ));
+        assert!(!is_direct_localhost(
+            &config,
+            &h(&[("host", "localhost.evil.example")]),
+            peer
+        ));
+        assert!(!is_direct_localhost(
+            &config,
+            &h(&[("host", "localhost:5050"), ("sec-fetch-site", "cross-site")]),
+            peer
+        ));
+        assert!(!is_direct_localhost(
+            &config,
+            &h(&[("host", "localhost")]),
+            "192.168.1.5:1".parse().unwrap()
+        ));
     }
 
     #[test]
     fn pin_lockout_even_for_correct_pin() {
         let l = RateLimiter::new(3, 60_000);
         for _ in 0..3 {
-            assert!(matches!(check_pin(&l, "1.2.3.4", Some(("r1", "123456")), "r1", "000000"), PinCheck::Wrong));
+            assert!(matches!(
+                check_pin(&l, "1.2.3.4", Some(("r1", "123456")), "r1", "000000"),
+                PinCheck::Wrong
+            ));
         }
-        assert!(matches!(check_pin(&l, "1.2.3.4", Some(("r1", "123456")), "r1", "123456"), PinCheck::Limited { .. }));
-        assert!(matches!(check_pin(&l, "5.6.7.8", Some(("r1", "123456")), "r1", " 123456 "), PinCheck::Ok));
+        assert!(matches!(
+            check_pin(&l, "1.2.3.4", Some(("r1", "123456")), "r1", "123456"),
+            PinCheck::Limited { .. }
+        ));
+        assert!(matches!(
+            check_pin(&l, "5.6.7.8", Some(("r1", "123456")), "r1", " 123456 "),
+            PinCheck::Ok
+        ));
     }
 
     #[test]
     fn encode_like_js() {
-        assert_eq!(encode_uri_component("a b/ü(1).txt"), "a%20b%2F%C3%BC(1).txt");
+        assert_eq!(
+            encode_uri_component("a b/ü(1).txt"),
+            "a%20b%2F%C3%BC(1).txt"
+        );
     }
 }

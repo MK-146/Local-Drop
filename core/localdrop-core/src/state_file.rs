@@ -20,7 +20,11 @@ pub fn load(path: &Path) -> Option<Saved> {
     let pin = v.get("pin")?.as_str()?.to_string();
     let secret = STANDARD.decode(v.get("secret")?.as_str()?).ok()?;
     let session_version = v.get("sessionVersion")?.as_u64()?;
-    (pin.len() >= 4 && secret.len() >= 16).then_some(Saved { pin, secret, session_version })
+    (pin.len() >= 4 && secret.len() >= 16).then_some(Saved {
+        pin,
+        secret,
+        session_version,
+    })
 }
 
 /// Written to a temporary file first, so a crash never leaves half a file.

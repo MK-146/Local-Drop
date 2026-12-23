@@ -49,7 +49,9 @@ fn main() {
 }
 
 fn env_dir(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from)
+    std::env::var_os(name)
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
 }
 
 fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -61,7 +63,11 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let received = match env_dir("LOCALDROP_RECEIVED_DIR") {
         Some(dir) => dir,
         // Some PCs have no Downloads folder (moved to a drive that is not connected)
-        None => app.path().download_dir().or_else(|_| app.path().home_dir())?.join("LocalDrop"),
+        None => app
+            .path()
+            .download_dir()
+            .or_else(|_| app.path().home_dir())?
+            .join("LocalDrop"),
     };
     let data = match env_dir("LOCALDROP_DATA_DIR") {
         Some(dir) => dir,
@@ -76,8 +82,9 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     ]);
     let config = localdrop_core::Config::from_map(&settings);
 
-    let (router, state) = tauri::async_runtime::block_on(async { localdrop_core::build(config) })
-        .map_err(|e| format!("Cannot use the folder {}: {e}", received.display()))?;
+    let (router, state) =
+        tauri::async_runtime::block_on(async { localdrop_core::build(config) })
+            .map_err(|e| format!("Cannot use the folder {}: {e}", received.display()))?;
     tauri::async_runtime::spawn(async move {
         match tokio::net::TcpListener::from_std(listener) {
             Ok(l) => {
@@ -123,7 +130,10 @@ fn start(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                 .message("Files are still being transferred. Closing LocalDrop stops them.")
                 .title("Close LocalDrop?")
                 .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom("Close anyway".into(), "Keep open".into()))
+                .buttons(MessageDialogButtons::OkCancelCustom(
+                    "Close anyway".into(),
+                    "Keep open".into(),
+                ))
                 .show(move |close| {
                     if close {
                         app.exit(0);

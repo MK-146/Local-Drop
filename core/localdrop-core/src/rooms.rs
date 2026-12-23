@@ -20,7 +20,9 @@ pub fn generate_pin() -> String {
 
 fn generate_room_id() -> String {
     let mut rng = rand::rngs::OsRng;
-    (0..6).map(|_| ROOM_CHARS[rng.gen_range(0..ROOM_CHARS.len())] as char).collect()
+    (0..6)
+        .map(|_| ROOM_CHARS[rng.gen_range(0..ROOM_CHARS.len())] as char)
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,7 +91,12 @@ impl RoomManager {
             let _ = std::fs::remove_dir_all(config.received_dir.join("_rooms"));
         } else {
             let pin = config.default_pin.clone().unwrap_or_else(generate_pin);
-            m.create_room(Some(DEFAULT_ROOM_ID.into()), Some("Main Local Room".into()), Some(pin), true)?;
+            m.create_room(
+                Some(DEFAULT_ROOM_ID.into()),
+                Some("Main Local Room".into()),
+                Some(pin),
+                true,
+            )?;
             if let Some(main) = m.rooms.get_mut(DEFAULT_ROOM_ID) {
                 main.session_version = config.session_version;
             }
@@ -100,8 +107,14 @@ impl RoomManager {
 
     /// Remember the main room's PIN. Failing to save only costs re-pairing after a restart.
     fn save_state(&self) {
-        let (Some(path), Some(main)) = (&self.state_file, self.rooms.get(DEFAULT_ROOM_ID)) else { return };
-        let saved = crate::state_file::Saved { pin: main.pin.clone(), secret: self.session_secret.clone(), session_version: main.session_version };
+        let (Some(path), Some(main)) = (&self.state_file, self.rooms.get(DEFAULT_ROOM_ID)) else {
+            return;
+        };
+        let saved = crate::state_file::Saved {
+            pin: main.pin.clone(),
+            secret: self.session_secret.clone(),
+            session_version: main.session_version,
+        };
         if let Err(e) = crate::state_file::save(path, &saved) {
             eprintln!("Could not save {}: {e}", path.display());
         }
@@ -115,7 +128,13 @@ impl RoomManager {
         }
     }
 
-    pub fn create_room(&mut self, id: Option<String>, name: Option<String>, pin: Option<String>, is_default: bool) -> std::io::Result<&Room> {
+    pub fn create_room(
+        &mut self,
+        id: Option<String>,
+        name: Option<String>,
+        pin: Option<String>,
+        is_default: bool,
+    ) -> std::io::Result<&Room> {
         let id = match id {
             Some(id) => id,
             None => loop {
@@ -126,13 +145,18 @@ impl RoomManager {
             },
         };
         if !is_valid_room_id(&id) {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid room ID"));
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Invalid room ID",
+            ));
         }
         let dir = self.room_dir(&id);
         std::fs::create_dir_all(&dir)?;
         let now = now_ms();
         let room = Room {
-            name: name.filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Room {}", id.to_uppercase())),
+            name: name
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| format!("Room {}", id.to_uppercase())),
             id: id.clone(),
             pin: pin.unwrap_or_else(generate_pin),
             session_version: 1,
@@ -172,14 +196,30 @@ impl RoomManager {
         Some(pin)
     }
 
-    pub fn add_clipboard_item(&mut self, id: &str, text: &str, sender: &str) -> Option<ClipboardItem> {
+    pub fn add_clipboard_item(
+        &mut self,
+        id: &str,
+        text: &str,
+        sender: &str,
+    ) -> Option<ClipboardItem> {
         let room = self.get_mut(id)?;
         let mut suffix = [0u8; 3];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut suffix);
         let item = ClipboardItem {
-            id: format!("clip_{}_{}", now_ms(), suffix.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            id: format!(
+                "clip_{}_{}",
+                now_ms(),
+                suffix
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            ),
             text: text.trim().to_string(),
-            sender: if sender.is_empty() { "Unknown Device".into() } else { sender.to_string() },
+            sender: if sender.is_empty() {
+                "Unknown Device".into()
+            } else {
+                sender.to_string()
+            },
             timestamp: now_ms(),
         };
         room.clipboard.insert(0, item.clone());
@@ -189,7 +229,9 @@ impl RoomManager {
     }
 
     pub fn delete_clipboard_item(&mut self, id: &str, item_id: &str) -> bool {
-        let Some(room) = self.get_mut(id) else { return false };
+        let Some(room) = self.get_mut(id) else {
+            return false;
+        };
         let before = room.clipboard.len();
         room.clipboard.retain(|i| i.id != item_id);
         room.touch();
@@ -205,11 +247,17 @@ impl RoomManager {
 
     /// Add or update a device; keeps its place in the join order.
     pub fn set_device(&mut self, room_id: &str, client_id: &str, name: &str, kind: &str) {
-        let Some(room) = self.get_mut(room_id) else { return };
+        let Some(room) = self.get_mut(room_id) else {
+            return;
+        };
         let device = Device {
             id: client_id.to_string(),
             name: truncate_chars(if name.is_empty() { "Device" } else { name }, 40),
-            kind: if kind.is_empty() { "other".into() } else { truncate_chars(kind, 20) },
+            kind: if kind.is_empty() {
+                "other".into()
+            } else {
+                truncate_chars(kind, 20)
+            },
             joined_at: now_ms(),
         };
         match room.devices.iter_mut().find(|d| d.id == client_id) {
@@ -226,12 +274,16 @@ impl RoomManager {
     }
 
     pub fn devices(&self, room_id: &str) -> Vec<Device> {
-        self.get(room_id).map(|r| r.devices.clone()).unwrap_or_default()
+        self.get(room_id)
+            .map(|r| r.devices.clone())
+            .unwrap_or_default()
     }
 
     /// Delete a non-default room and its folder.
     pub fn delete_room(&mut self, id: &str) -> bool {
-        let Some(room) = self.rooms.get(id) else { return false };
+        let Some(room) = self.rooms.get(id) else {
+            return false;
+        };
         if room.is_default {
             return false;
         }

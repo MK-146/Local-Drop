@@ -1,12 +1,13 @@
 # core (Rust)
 
-Shared LocalDrop server logic, written once and used by every app. Implements protocol v1.0 ([`../protocol/`](../protocol/)) and passes all of [`../tests/contract/`](../tests/contract/).
+Shared LocalDrop server logic, written once and used by every app. Implements protocol v1.1 ([`../protocol/`](../protocol/)) and passes [`../tests/`](../tests/).
 
 | Crate | What | Status |
 | --- | --- | --- |
 | `localdrop-core` | Library: HTTP + WebSocket server (axum/tokio), rooms, PIN auth and rate limiting, uploads, QR codes | working |
 | `localdrop-server` | Standalone headless server binary (PC, NAS, Raspberry Pi) | working |
-| `localdrop-ffi` | uniffi bindings, built into an Android AAR for `../android/` | planned |
+
+The Android app has its own small Java server (`../android/server/`), checked by the same tests.
 
 ## Build and run
 
@@ -18,7 +19,7 @@ $env:WEB_UI_DIR = "web-ui"
 .\target\debug\localdrop-server.exe
 ```
 
-Run from the repo root (or set `WEB_UI_DIR` / `RECEIVED_DIR` to absolute paths). Settings use the same environment variables as `../legacy-node/.env.example`. Defaults: port 5050, LAN mode, files in `./received_files`.
+Run from the repo root (or set `WEB_UI_DIR` / `RECEIVED_DIR` to absolute paths). Settings use the same environment variables as `../legacy-node/.env.example`, plus `STATE_FILE`: a file that keeps the PIN and paired devices over a restart (keep it private). Defaults: port 5050, LAN mode, files in `./received_files`.
 
 ## Test
 
@@ -26,6 +27,8 @@ Run from the repo root (or set `WEB_UI_DIR` / `RECEIVED_DIR` to absolute paths).
 cargo test
 cd tests/contract
 npm run test:rust
+cd ../scenarios
+npm test
 ```
 
 ## Embedding

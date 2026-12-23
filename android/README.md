@@ -44,10 +44,12 @@ cd ..\ui; npm test
 Create a signing key once and keep it safe: updates only install when they are signed with the same key.
 
 ```powershell
-keytool -genkeypair -v -keystore localdrop.jks -alias localdrop -keyalg RSA -keysize 4096 -validity 10000
+powershell -ExecutionPolicy Bypass -File android\create-key.ps1
 ```
 
-Put its details in `android/keystore.properties` (ignored by git), or in the environment variables `LOCALDROP_STOREFILE`, `LOCALDROP_STOREPASSWORD`, `LOCALDROP_KEYALIAS`, `LOCALDROP_KEYPASSWORD`:
+Run it from the repository root. It asks for a password and writes `android/localdrop.jks` and `android/keystore.properties`, both ignored by git. Back up the key file and the password.
+
+`keystore.properties` looks like this. The environment variables `LOCALDROP_STOREFILE`, `LOCALDROP_STOREPASSWORD`, `LOCALDROP_KEYALIAS`, `LOCALDROP_KEYPASSWORD` work too:
 
 ```properties
 storeFile=localdrop.jks

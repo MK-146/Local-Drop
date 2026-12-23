@@ -14,14 +14,20 @@ import java.util.regex.Pattern;
  */
 public final class MultipartParser {
 
+    /** Receives file parts one after another. */
     public interface PartHandler {
-        OutputStream openOutputStream(String fieldName, String originalFilename) throws IOException;
-        void onPartProgress(String fieldName, String originalFilename, long bytesWritten);
-        void onPartCompleted(String fieldName, String originalFilename, long bytesWritten) throws IOException;
-        void onPartAborted(String fieldName, String originalFilename);
+        OutputStream openFile(String originalFilename) throws IOException;
+        void onProgress(long bytesWritten) throws IOException;
+        void onFileComplete(long bytesWritten) throws IOException;
     }
 
-    private static final Pattern NAME_PATTERN = Pattern.compile("name=\"([^\"]+)\"");
+    /** The body does not follow the multipart format, or ended too early. */
+    public static final class FormatException extends IOException {
+        public FormatException(String message) {
+            super(message);
+        }
+    }
+
     private static final Pattern FILENAME_PATTERN = Pattern.compile("filename=\"([^\"]*)\"");
     private static final int READ_CHUNK = 128 * 1024;
 
@@ -42,13 +48,13 @@ public final class MultipartParser {
         return null;
     }
 
-    public static void parse(InputStream rawInput, long contentLength, String boundary, PartHandler handler)
+    /** {@code in} must end where the request body ends. */
+    public static void parse(InputStream in, String boundary, PartHandler handler)
             throws IOException {
         if (boundary == null || boundary.isEmpty()) {
-            throw new IOException("Missing multipart boundary");
+            throw new FormatException("Missing multipart boundary");
         }
 
-        InputStream in = contentLength >= 0 ? new BoundedInputStream(rawInput, contentLength) : rawInput;
         byte[] firstBoundary = ("--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
         byte[] nextBoundary = ("\r\n--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
 
@@ -69,7 +75,7 @@ public final class MultipartParser {
             }
             int read = in.read(buf, bufLen, buf.length - bufLen);
             if (read < 0) {
-                throw new IOException("Initial multipart boundary not found");
+                throw new FormatException("Initial multipart boundary not found");
             }
             bufLen += read;
         }
@@ -79,7 +85,7 @@ public final class MultipartParser {
             // Ensure at least 2 bytes follow the boundary ("\r\n" or "--")
             while (bufLen < 2) {
                 int read = in.read(buf, bufLen, buf.length - bufLen);
-                if (read < 0) return;
+                if (read < 0) throw new FormatException("Unexpected end after boundary");
                 bufLen += read;
             }
 
@@ -92,7 +98,7 @@ public final class MultipartParser {
             } else if (buf[0] == '\n') {
                 bufLen = shiftLeft(buf, bufLen, 1);
             } else {
-                throw new IOException("Malformed boundary terminator");
+                throw new FormatException("Malformed boundary terminator");
             }
 
             // Read part headers up to "\r\n\r\n"
@@ -100,11 +106,11 @@ public final class MultipartParser {
             int headerEnd;
             while ((headerEnd = indexOf(buf, bufLen, headerSep)) < 0) {
                 if (bufLen > 32 * 1024) {
-                    throw new IOException("Part headers too large");
+                    throw new FormatException("Part headers too large");
                 }
                 int read = in.read(buf, bufLen, buf.length - bufLen);
                 if (read < 0) {
-                    throw new IOException("Unexpected EOF inside part headers");
+                    throw new FormatException("Unexpected EOF inside part headers");
                 }
                 bufLen += read;
             }
@@ -112,64 +118,36 @@ public final class MultipartParser {
             String headersStr = new String(buf, 0, headerEnd, StandardCharsets.UTF_8);
             bufLen = shiftLeft(buf, bufLen, headerEnd + headerSep.length);
 
-            String fieldName = extractMatch(NAME_PATTERN, headersStr);
             String filename = extractMatch(FILENAME_PATTERN, headersStr);
 
             OutputStream out = null;
             long written = 0;
             boolean isFile = filename != null && !filename.isEmpty();
 
-            if (isFile) {
-                out = handler.openOutputStream(fieldName, filename);
+            if (isFile) out = handler.openFile(filename);
+
+            int keepTail = nextBoundary.length - 1;
+            while (true) {
+                int bIdx = indexOf(buf, bufLen, nextBoundary);
+                int write = bIdx >= 0 ? bIdx : Math.max(0, bufLen - keepTail);
+                if (out != null && write > 0) {
+                    out.write(buf, 0, write);
+                    written += write;
+                    handler.onProgress(written);
+                }
+                if (bIdx >= 0) {
+                    bufLen = shiftLeft(buf, bufLen, bIdx + nextBoundary.length);
+                    break;
+                }
+                bufLen = shiftLeft(buf, bufLen, write);
+
+                int read = in.read(buf, bufLen, buf.length - bufLen);
+                if (read < 0) {
+                    throw new FormatException("Unexpected EOF inside multipart body");
+                }
+                bufLen += read;
             }
-
-            try {
-                int keepTail = nextBoundary.length - 1;
-                long lastProgressBytes = 0;
-                while (true) {
-                    int bIdx = indexOf(buf, bufLen, nextBoundary);
-                    if (bIdx >= 0) {
-                        if (out != null && bIdx > 0) {
-                            out.write(buf, 0, bIdx);
-                            written += bIdx;
-                        }
-                        bufLen = shiftLeft(buf, bufLen, bIdx + nextBoundary.length);
-                        break;
-                    }
-
-                    if (bufLen > keepTail) {
-                        int safeToWrite = bufLen - keepTail;
-                        if (out != null) {
-                            out.write(buf, 0, safeToWrite);
-                            written += safeToWrite;
-                            if (written - lastProgressBytes >= 262144) {
-                                lastProgressBytes = written;
-                                handler.onPartProgress(fieldName, filename, written);
-                            }
-                        }
-                        bufLen = shiftLeft(buf, bufLen, safeToWrite);
-                    }
-
-                    int read = in.read(buf, bufLen, buf.length - bufLen);
-                    if (read < 0) {
-                        throw new IOException("Unexpected EOF inside multipart body");
-                    }
-                    bufLen += read;
-                }
-
-                if (out != null) {
-                    out.flush();
-                    out.close();
-                    out = null;
-                    handler.onPartCompleted(fieldName, filename, written);
-                }
-            } catch (IOException | RuntimeException ex) {
-                if (out != null) {
-                    try { out.close(); } catch (IOException ignored) {}
-                    handler.onPartAborted(fieldName, filename);
-                }
-                throw ex;
-            }
+            if (isFile) handler.onFileComplete(written);
         }
     }
 
@@ -199,32 +177,5 @@ public final class MultipartParser {
             System.arraycopy(buf, count, buf, 0, remaining);
         }
         return Math.max(0, remaining);
-    }
-
-    private static final class BoundedInputStream extends InputStream {
-        private final InputStream delegate;
-        private long remaining;
-
-        BoundedInputStream(InputStream delegate, long remaining) {
-            this.delegate = delegate;
-            this.remaining = remaining;
-        }
-
-        @Override
-        public int read() throws IOException {
-            if (remaining <= 0) return -1;
-            int b = delegate.read();
-            if (b >= 0) remaining--;
-            return b;
-        }
-
-        @Override
-        public int read(byte[] b, int off, int len) throws IOException {
-            if (remaining <= 0) return -1;
-            int toRead = (int) Math.min(len, remaining);
-            int n = delegate.read(b, off, toRead);
-            if (n > 0) remaining -= n;
-            return n;
-        }
     }
 }

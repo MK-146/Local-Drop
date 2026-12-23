@@ -18,4 +18,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "LocalDropHost"
-include(":app")
+include(":app", ":server")

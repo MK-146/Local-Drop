@@ -94,6 +94,6 @@
         android:background="@android:color/transparent"
         android:contentDescription="Delete"
         android:src="@android:drawable/ic_menu_delete"
-        android:tint="@color/danger_red" />
+        app:tint="@color/danger_red" />
 
 </LinearLayout>

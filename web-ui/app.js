@@ -310,6 +310,10 @@ function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
   const canCreate = Boolean(state.bootstrap?.publicMode || (allowClose && state.roomId));
   el.createRoomLobbyBtn.classList.toggle('hidden', !canCreate);
   el.lobbyDivider.classList.toggle('hidden', !canCreate);
+  document.getElementById('lobbyTitle').textContent = canCreate ? 'Join or Create Room' : 'Enter the PIN';
+  el.lobbySubtitle.textContent = canCreate
+    ? 'Enter the Room Code & 6-digit PIN, or create a new private room to transfer between PC & Phones.'
+    : 'The 6-digit PIN is shown by LocalDrop on the other device. Scanning its QR code fills it in.';
 
   setTimeout(() => {
     if (el.roomCodeInput.value) {
@@ -321,6 +325,7 @@ function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
 }
 
 function hidePinLock() {
+  el.pinInput.blur(); // closes the phone's keyboard
   el.pinLockModal.classList.add('hidden');
   el.pinErrorMsg.classList.add('hidden');
 }

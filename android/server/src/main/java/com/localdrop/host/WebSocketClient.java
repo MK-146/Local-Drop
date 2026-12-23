@@ -5,13 +5,14 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Base64;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 
-/**
- * Lightweight RFC 6455 WebSocket handshake & frame codec in pure Java.
- */
+/** One WebSocket connection (RFC 6455): frames in, frames out through a queue. */
 public final class WebSocketClient {
 
     public interface MessageListener {
@@ -20,148 +21,143 @@ public final class WebSocketClient {
     }
 
     private static final String WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-    private static final int MAX_FRAME_BYTES = 1024 * 1024; // 1 MB max text/control message
+    private static final int MAX_MESSAGE_BYTES = 1024 * 1024;
+    /** A device this many messages behind is disconnected; its page reconnects and reloads. */
+    private static final int QUEUE = 256;
+    private static final byte[] STOP = new byte[0];
 
+    private final Socket socket;
     private final InputStream in;
     private final OutputStream out;
-    private final Object writeLock = new Object();
+    private final BlockingQueue<byte[]> outgoing = new LinkedBlockingQueue<>(QUEUE);
     private volatile boolean closed = false;
 
-    public WebSocketClient(InputStream in, OutputStream out) {
+    public WebSocketClient(Socket socket, InputStream in, OutputStream out) {
+        this.socket = socket;
         this.in = in;
         this.out = out;
     }
 
     public static String computeAcceptKey(String secWebSocketKey) {
         try {
-            MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-            byte[] digest = sha1.digest((secWebSocketKey.trim() + WS_GUID).getBytes(StandardCharsets.ISO_8859_1));
+            byte[] digest = MessageDigest.getInstance("SHA-1")
+                    .digest((secWebSocketKey.trim() + WS_GUID).getBytes(StandardCharsets.ISO_8859_1));
             return Base64.getEncoder().encodeToString(digest);
         } catch (Exception e) {
             throw new IllegalStateException("SHA-1 unavailable", e);
         }
     }
 
+    /** Sends queued messages. A phone that left the network blocks only its own writer. */
+    public void writeLoop() {
+        try {
+            for (;;) {
+                byte[] frame = outgoing.take();
+                if (frame == STOP) {
+                    out.flush();
+                    return;
+                }
+                out.write(frame);
+                if (outgoing.isEmpty()) out.flush();
+            }
+        } catch (IOException | InterruptedException e) {
+            // connection lost
+        } finally {
+            close();
+        }
+    }
+
     public void readLoop(MessageListener listener) {
-        ByteArrayOutputStream fragmentedBuffer = null;
+        ByteArrayOutputStream message = null;
         try {
             while (!closed) {
-                int b0 = in.read();
-                if (b0 < 0) break;
-                int b1 = in.read();
-                if (b1 < 0) break;
-
+                int b0 = readByte();
+                int b1 = readByte();
                 boolean fin = (b0 & 0x80) != 0;
                 int opcode = b0 & 0x0F;
                 boolean masked = (b1 & 0x80) != 0;
-                long payloadLen = b1 & 0x7F;
-
-                if (payloadLen == 126) {
-                    payloadLen = ((readByte() & 0xFF) << 8) | (readByte() & 0xFF);
-                } else if (payloadLen == 127) {
-                    payloadLen = 0;
-                    for (int i = 0; i < 8; i++) {
-                        payloadLen = (payloadLen << 8) | (readByte() & 0xFF);
-                    }
+                long length = b1 & 0x7F;
+                int extra = length == 126 ? 2 : length == 127 ? 8 : 0;
+                if (extra > 0) {
+                    length = 0;
+                    for (int i = 0; i < extra; i++) length = (length << 8) | readByte();
                 }
+                if (length < 0 || length > MAX_MESSAGE_BYTES) break;
 
-                if (payloadLen < 0 || payloadLen > MAX_FRAME_BYTES) {
-                    close();
-                    break;
-                }
-
-                byte[] maskKey = null;
+                byte[] mask = new byte[4];
+                if (masked) readFully(mask);
+                byte[] payload = new byte[(int) length];
+                readFully(payload);
                 if (masked) {
-                    maskKey = new byte[4];
-                    readFully(maskKey);
+                    for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
                 }
 
-                byte[] payload = new byte[(int) payloadLen];
-                if (payload.length > 0) {
-                    readFully(payload);
-                    if (masked) {
-                        for (int i = 0; i < payload.length; i++) {
-                            payload[i] = (byte) (payload[i] ^ maskKey[i % 4]);
-                        }
-                    }
-                }
-
-                if (opcode == 0x8) { // Close
-                    close();
+                if (opcode == 0x8) {
+                    send(frame(0x8, payload.length >= 2 ? new byte[]{payload[0], payload[1]} : new byte[0]));
                     break;
-                } else if (opcode == 0x9) { // Ping -> respond Pong
-                    sendFrame(0xA, payload);
-                } else if (opcode == 0xA) { // Pong
-                    // ignore
-                } else if (opcode == 0x1 || opcode == 0x0) { // Text or Continuation
-                    if (opcode == 0x1 && fin && fragmentedBuffer == null) {
-                        listener.onTextMessage(new String(payload, StandardCharsets.UTF_8));
-                    } else {
-                        if (fragmentedBuffer == null) fragmentedBuffer = new ByteArrayOutputStream();
-                        fragmentedBuffer.write(payload);
-                        if (fragmentedBuffer.size() > MAX_FRAME_BYTES) {
-                            close();
-                            break;
-                        }
-                        if (fin) {
-                            String fullMsg = fragmentedBuffer.toString(StandardCharsets.UTF_8.name());
-                            fragmentedBuffer = null;
-                            listener.onTextMessage(fullMsg);
-                        }
+                } else if (opcode == 0x9) {
+                    send(frame(0xA, payload));
+                } else if (opcode == 0x1 || (opcode == 0x0 && message != null)) {
+                    if (opcode == 0x1) message = new ByteArrayOutputStream();
+                    message.write(payload);
+                    if (message.size() > MAX_MESSAGE_BYTES) break;
+                    if (fin) {
+                        String text = new String(message.toByteArray(), StandardCharsets.UTF_8);
+                        message = null;
+                        listener.onTextMessage(text);
                     }
                 }
             }
         } catch (IOException ignored) {
+            // connection lost, or silent for too long
         } finally {
+            // Lets the writer send what is queued (such as the close frame) before the socket closes
             closed = true;
+            if (!outgoing.offer(STOP)) close();
             listener.onClose();
         }
     }
 
-    public void sendText(String text) throws IOException {
-        sendFrame(0x1, text.getBytes(StandardCharsets.UTF_8));
+    public void sendText(String text) {
+        send(frame(0x1, text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    public void sendPing() throws IOException {
-        sendFrame(0x9, new byte[0]);
+    public void sendPing() {
+        send(frame(0x9, new byte[0]));
+    }
+
+    private void send(byte[] frame) {
+        if (!closed && !outgoing.offer(frame)) close();
     }
 
     public void close() {
-        if (closed) return;
         closed = true;
+        outgoing.clear();
+        outgoing.offer(STOP);
         try {
-            sendFrame(0x8, new byte[0]);
+            socket.close();
         } catch (IOException ignored) {
         }
     }
 
-    private void sendFrame(int opcode, byte[] payload) throws IOException {
-        synchronized (writeLock) {
-            if (closed && opcode != 0x8) return;
-            out.write(0x80 | (opcode & 0x0F));
-            int len = payload.length;
-            if (len <= 125) {
-                out.write(len);
-            } else if (len <= 65535) {
-                out.write(126);
-                out.write((len >> 8) & 0xFF);
-                out.write(len & 0xFF);
-            } else {
-                out.write(127);
-                for (int i = 7; i >= 0; i--) {
-                    out.write((int) ((len >> (i * 8)) & 0xFF));
-                }
-            }
-            if (len > 0) {
-                out.write(payload);
-            }
-            out.flush();
+    private static byte[] frame(int opcode, byte[] payload) {
+        ByteArrayOutputStream f = new ByteArrayOutputStream(payload.length + 10);
+        int len = payload.length;
+        f.write(0x80 | opcode);
+        if (len <= 125) {
+            f.write(len);
+        } else {
+            int extra = len <= 65535 ? 2 : 8;
+            f.write(extra == 2 ? 126 : 127);
+            for (int i = extra - 1; i >= 0; i--) f.write((int) (((long) len >> (i * 8)) & 0xFF));
         }
+        f.write(payload, 0, len);
+        return f.toByteArray();
     }
 
     private int readByte() throws IOException {
         int b = in.read();
-        if (b < 0) throw new EOFException("Unexpected EOF");
+        if (b < 0) throw new EOFException();
         return b;
     }
 
@@ -169,7 +165,7 @@ public final class WebSocketClient {
         int off = 0;
         while (off < buf.length) {
             int n = in.read(buf, off, buf.length - off);
-            if (n < 0) throw new EOFException("Unexpected EOF");
+            if (n < 0) throw new EOFException();
             off += n;
         }
     }

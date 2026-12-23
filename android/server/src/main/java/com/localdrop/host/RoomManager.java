@@ -2,8 +2,6 @@ package com.localdrop.host;
 
 import java.io.File;
 import java.security.SecureRandom;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -12,6 +10,7 @@ public class RoomManager {
 
     public static final String DEFAULT_ROOM_ID = "main";
     private static final String ROOM_CHARS = "abcdefghjkmnpqrstuvwxyz23456789";
+    private static final int MAX_CLIPBOARD_ITEMS = 50;
 
     public static final class ClipboardEntry {
         public final String id;
@@ -19,7 +18,7 @@ public class RoomManager {
         public final String sender;
         public final long timestamp;
 
-        public ClipboardEntry(String id, String text, String sender, long timestamp) {
+        ClipboardEntry(String id, String text, String sender, long timestamp) {
             this.id = id;
             this.text = text;
             this.sender = sender;
@@ -33,11 +32,11 @@ public class RoomManager {
         public final String type;
         public final long joinedAt;
 
-        public RoomDevice(String id, String name, String type) {
+        RoomDevice(String id, String name, String type, long joinedAt) {
             this.id = id;
             this.name = name;
             this.type = type;
-            this.joinedAt = System.currentTimeMillis();
+            this.joinedAt = joinedAt;
         }
     }
 
@@ -45,104 +44,97 @@ public class RoomManager {
         public final String id;
         public final String name;
         public final boolean isDefault;
-        public final File dir;
         public volatile String pin;
         public volatile int sessionVersion = 1;
         public final CopyOnWriteArrayList<ClipboardEntry> clipboard = new CopyOnWriteArrayList<>();
         public final ConcurrentHashMap<String, RoomDevice> devices = new ConcurrentHashMap<>();
 
-        public RoomState(String id, String name, String pin, boolean isDefault, File dir) {
+        RoomState(String id, String name, String pin, boolean isDefault) {
             this.id = id;
             this.name = name;
             this.pin = pin;
             this.isDefault = isDefault;
-            this.dir = dir;
+        }
+
+        public void setDevice(String deviceId, String deviceName, String deviceType) {
+            RoomDevice old = devices.get(deviceId);
+            long joinedAt = old != null ? old.joinedAt : System.currentTimeMillis();
+            devices.put(deviceId, new RoomDevice(deviceId, limit(deviceName, 40), limit(deviceType, 20), joinedAt));
         }
     }
 
     private final SecureRandom random = new SecureRandom();
     private final ConcurrentHashMap<String, RoomState> rooms = new ConcurrentHashMap<>();
-    private final File roomsRootDir;
+    private final File stateFile;
+    private final byte[] secret;
 
-    public RoomManager(File roomsRootDir) {
-        this.roomsRootDir = roomsRootDir;
-        if (!roomsRootDir.exists()) {
-            roomsRootDir.mkdirs();
+    public RoomManager(HostConfig config) {
+        PairingState saved = PairingState.load(config.stateFile);
+        this.stateFile = config.stateFile;
+        this.secret = saved != null ? saved.secret : SecurityManager.generateSecret();
+        if (!config.publicMode) {
+            String pin = config.pin != null ? config.pin : saved != null ? saved.pin : SecurityManager.generatePin();
+            RoomState main = new RoomState(DEFAULT_ROOM_ID, "Phone Host Room", pin, true);
+            if (saved != null) main.sessionVersion = saved.sessionVersion + (pin.equals(saved.pin) ? 0 : 1);
+            rooms.put(main.id, main);
+            save(main);
         }
-        createRoom(DEFAULT_ROOM_ID, "Phone Host Room", true);
     }
 
-    private String generateRoomId(int length) {
-        StringBuilder sb = new StringBuilder(length);
-        for (int i = 0; i < length; i++) {
-            sb.append(ROOM_CHARS.charAt(random.nextInt(ROOM_CHARS.length())));
-        }
-        return sb.toString();
+    private void save(RoomState room) {
+        if (stateFile != null && room.isDefault) new PairingState(room.pin, secret, room.sessionVersion).save(stateFile);
     }
 
-    public RoomState createRoom(String requestedId, String name, boolean isDefault) {
-        String roomId = requestedId;
-        if (roomId == null) {
-            do {
-                roomId = generateRoomId(6);
-            } while (rooms.containsKey(roomId) || DEFAULT_ROOM_ID.equals(roomId));
+    public byte[] secret() {
+        return secret;
+    }
+
+    public int roomCount() {
+        return rooms.size();
+    }
+
+    public RoomState createRoom(String name) {
+        for (;;) {
+            StringBuilder sb = new StringBuilder(6);
+            for (int i = 0; i < 6; i++) sb.append(ROOM_CHARS.charAt(random.nextInt(ROOM_CHARS.length())));
+            String id = sb.toString();
+            String clean = name == null ? "" : limit(name.trim(), 40);
+            RoomState room = new RoomState(
+                    id, clean.isEmpty() ? "Room " + id.toUpperCase(Locale.ROOT) : clean, SecurityManager.generatePin(), false);
+            if (rooms.putIfAbsent(id, room) == null) return room;
         }
-        if (!SecurityManager.isValidRoomId(roomId)) {
-            throw new IllegalArgumentException("Invalid room ID");
-        }
-        File dir = new File(roomsRootDir, roomId);
-        if (!dir.exists()) {
-            dir.mkdirs();
-        }
-        String finalName = (name != null && !name.trim().isEmpty())
-                ? name.trim()
-                : "Room " + roomId.toUpperCase(Locale.ROOT);
-        RoomState room = new RoomState(roomId, finalName, SecurityManager.generatePin(), isDefault, dir);
-        rooms.put(roomId, room);
-        return room;
     }
 
     public RoomState getRoom(String roomId) {
-        if (!SecurityManager.isValidRoomId(roomId)) return null;
-        return rooms.get(roomId);
+        return SecurityManager.isValidRoomId(roomId) ? rooms.get(roomId) : null;
     }
 
-    public String regeneratePin(RoomState room) {
-        String newPin = SecurityManager.generatePin();
-        room.pin = newPin;
+    public synchronized String regeneratePin(RoomState room) {
+        String next;
+        do {
+            next = SecurityManager.generatePin();
+        } while (next.equals(room.pin));
+        room.pin = next;
         room.sessionVersion += 1;
-        return newPin;
+        save(room);
+        return next;
     }
 
-    public ClipboardEntry addClipboard(RoomState room, String text, String sender) {
-        String cleanSender = (sender != null && !sender.trim().isEmpty()) ? sender.trim() : "Device";
+    public synchronized ClipboardEntry addClipboard(RoomState room, String text, String sender) {
+        String cleanSender = sender != null && !sender.trim().isEmpty() ? limit(sender.trim(), 40) : "Device";
+        long now = System.currentTimeMillis();
         ClipboardEntry entry = new ClipboardEntry(
-                "clip_" + System.currentTimeMillis() + "_" + random.nextInt(9999),
-                text.trim(),
-                cleanSender,
-                System.currentTimeMillis()
-        );
+                "clip_" + now + "_" + Long.toHexString(random.nextLong()), limit(text.trim(), 20000), cleanSender, now);
         room.clipboard.add(0, entry);
-        while (room.clipboard.size() > 50) {
-            room.clipboard.remove(room.clipboard.size() - 1);
-        }
+        while (room.clipboard.size() > MAX_CLIPBOARD_ITEMS) room.clipboard.remove(room.clipboard.size() - 1);
         return entry;
     }
 
     public boolean deleteClipboard(RoomState room, String id) {
-        for (ClipboardEntry entry : room.clipboard) {
-            if (entry.id.equals(id)) {
-                return room.clipboard.remove(entry);
-            }
-        }
-        return false;
+        return room.clipboard.removeIf(e -> e.id.equals(id));
     }
 
-    public void clearClipboard(RoomState room) {
-        room.clipboard.clear();
-    }
-
-    public List<RoomDevice> getDevicesList(RoomState room) {
-        return new ArrayList<>(room.devices.values());
+    static String limit(String s, int max) {
+        return s.length() <= max ? s : s.substring(0, max);
     }
 }

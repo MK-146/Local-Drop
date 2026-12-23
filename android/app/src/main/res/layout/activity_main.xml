@@ -4,7 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
-    android:fillViewport="true">
+    android:fillViewport="true"
+    android:fitsSystemWindows="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -39,7 +40,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="LocalDrop Host"
+                    android:text="LocalDrop"
                     android:textColor="@color/text_primary"
                     android:textSize="22sp"
                     android:textStyle="bold" />
@@ -47,7 +48,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Offline Phone ↔ Phone Transfer"
+                    android:text="Send files without internet"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -85,13 +86,26 @@
                     android:id="@+id/btnToggleServer"
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
-                    android:text="Start Offline Server"
+                    android:text="Share from this phone"
                     android:textAllCaps="false"
                     android:textColor="@color/white"
                     android:textSize="15sp"
                     android:textStyle="bold"
                     app:backgroundTint="@color/accent_blue"
                     app:cornerRadius="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnJoin"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="8dp"
+                    android:text="Connect to a PC or phone"
+                    android:textAllCaps="false"
+                    android:textColor="@color/text_primary"
+                    android:textSize="15sp"
+                    app:cornerRadius="14dp"
+                    app:strokeColor="@color/card_border" />
 
                 <!-- Idle Guide shown when stopped -->
                 <LinearLayout
@@ -114,7 +128,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:lineSpacingExtra="4dp"
-                        android:text="1. Turn ON Mobile Hotspot on this phone (Mobile Data can be OFF)\n2. Tap Start Offline Server above\n3. Scan the QR code from the other phone (Android or iPhone)"
+                        android:text="1. Join the same Wi-Fi, or turn ON Mobile Hotspot on this phone (Mobile Data can be OFF)\n2. Tap Share from this phone above\n3. Scan the QR code from the other phone (Android or iPhone)"
                         android:textColor="@color/text_secondary"
                         android:textSize="12.5sp" />
                 </LinearLayout>
@@ -216,7 +230,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Pair Another Phone"
+                        android:text="Pair another device"
                         android:textColor="@color/text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold" />
@@ -357,7 +371,7 @@
                     style="@style/Widget.Material3.Button.TonalButton"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:text="Open Full Web Portal"
+                    android:text="Open in Browser"
                     android:textAllCaps="false"
                     android:textColor="@color/text_primary"
                     app:backgroundTint="@color/surface_dark"
@@ -460,7 +474,7 @@
                     android:layout_height="wrap_content"
                     android:gravity="center"
                     android:paddingVertical="18dp"
-                    android:text="No files yet. Tap '+ Send Photos / Videos / Files' or upload from the other phone!"
+                    android:text="No files yet. Tap '+ Send Photos / Videos / Files' or send from the other device."
                     android:textColor="@color/text_muted"
                     android:textSize="12.5sp" />
 

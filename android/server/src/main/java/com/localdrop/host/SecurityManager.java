@@ -1,6 +1,5 @@
 package com.localdrop.host;
 
-import java.io.File;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -9,30 +8,26 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+/** Session tokens, names and other checks. Behaviour follows protocol/concepts.md. */
 public final class SecurityManager {
 
     public static final String COOKIE_NAME = "localdrop_session";
-    private static final int MAX_ATTEMPTS = 8;
-    private static final long WINDOW_MS = 5 * 60 * 1000L;
-    // Above this many buckets, expired ones are dropped on the next check (bounds memory)
-    private static final int PRUNE_THRESHOLD = 2000;
+    /** Longest stored name in bytes: leaves room for " (123)" under the 255 limit of file systems. */
+    private static final int MAX_NAME_BYTES = 200;
+
     private static final Pattern ROOM_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{3,24}$");
     private static final Pattern JSON_ROOM_PATTERN = Pattern.compile("\"roomId\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern JSON_VERSION_PATTERN = Pattern.compile("\"v\"\\s*:\\s*(\\d+)");
-
+    private static final Pattern RESERVED_NAME = Pattern.compile("(?i)(CON|PRN|AUX|NUL|COM\\d|LPT\\d) *(\\..*)?");
     private static final SecureRandom RANDOM = new SecureRandom();
-    private static final byte[] SECRET_KEY = new byte[32];
     private static final Map<String, String> SAFE_INLINE_MIME = new HashMap<>();
-    private static final ConcurrentHashMap<String, RateBucket> RATE_BUCKETS = new ConcurrentHashMap<>();
 
     static {
-        RANDOM.nextBytes(SECRET_KEY);
         SAFE_INLINE_MIME.put("jpg", "image/jpeg");
         SAFE_INLINE_MIME.put("jpeg", "image/jpeg");
         SAFE_INLINE_MIME.put("png", "image/png");
@@ -41,6 +36,7 @@ public final class SecurityManager {
         SAFE_INLINE_MIME.put("bmp", "image/bmp");
         SAFE_INLINE_MIME.put("mp4", "video/mp4");
         SAFE_INLINE_MIME.put("webm", "video/webm");
+        SAFE_INLINE_MIME.put("mov", "video/quicktime"); // iPhone videos
         SAFE_INLINE_MIME.put("mp3", "audio/mpeg");
         SAFE_INLINE_MIME.put("wav", "audio/wav");
         SAFE_INLINE_MIME.put("ogg", "audio/ogg");
@@ -59,86 +55,50 @@ public final class SecurityManager {
         }
     }
 
-    public static final class RateCheckResult {
-        public final boolean allowed;
-        public final int retryAfterSec;
-
-        public RateCheckResult(boolean allowed, int retryAfterSec) {
-            this.allowed = allowed;
-            this.retryAfterSec = retryAfterSec;
-        }
-    }
-
-    /** Outcome of a PIN check. {@code limited} means refused without looking at the PIN. */
-    public static final class PinCheck {
-        public final boolean ok;
-        public final boolean limited;
-        public final int retryAfterSec;
-
-        PinCheck(boolean ok, boolean limited, int retryAfterSec) {
-            this.ok = ok;
-            this.limited = limited;
-            this.retryAfterSec = retryAfterSec;
-        }
-    }
-
-    private static final class RateBucket {
-        int count;
-        long resetAt;
-
-        RateBucket(int count, long resetAt) {
-            this.count = count;
-            this.resetAt = resetAt;
-        }
-    }
-
     private SecurityManager() {}
 
     public static String generatePin() {
-        int num = 100000 + RANDOM.nextInt(900000);
-        return String.valueOf(num);
+        return String.valueOf(100000 + RANDOM.nextInt(900000));
     }
 
-    public static String signSession(String roomId, int version) {
-        String safeRoom = roomId.replaceAll("[^a-zA-Z0-9_-]", "");
-        String json = "{\"roomId\":\"" + safeRoom + "\",\"v\":" + version + ",\"iat\":" + System.currentTimeMillis() + "}";
+    public static byte[] generateSecret() {
+        byte[] b = new byte[32];
+        RANDOM.nextBytes(b);
+        return b;
+    }
+
+    public static String signSession(byte[] secret, String roomId, int version) {
+        String json = "{\"roomId\":\"" + roomId + "\",\"v\":" + version + ",\"iat\":" + System.currentTimeMillis() + "}";
         String data = Base64.getUrlEncoder().withoutPadding().encodeToString(json.getBytes(StandardCharsets.UTF_8));
-        String sig = hmacSha256(data);
-        return data + "." + sig;
+        return data + "." + hmacSha256(secret, data);
     }
 
-    public static SessionPayload verifySession(String token) {
+    public static SessionPayload verifySession(byte[] secret, String token) {
         if (token == null || token.isEmpty()) return null;
         int dot = token.indexOf('.');
         if (dot <= 0 || dot == token.length() - 1) return null;
         String data = token.substring(0, dot);
         String sig = token.substring(dot + 1);
-        String expected = hmacSha256(data);
-
+        String expected = hmacSha256(secret, data);
         if (!MessageDigest.isEqual(sig.getBytes(StandardCharsets.UTF_8), expected.getBytes(StandardCharsets.UTF_8))) {
             return null;
         }
-
         try {
             String decoded = new String(Base64.getUrlDecoder().decode(data), StandardCharsets.UTF_8);
             Matcher mRoom = JSON_ROOM_PATTERN.matcher(decoded);
             Matcher mVer = JSON_VERSION_PATTERN.matcher(decoded);
-            if (!mRoom.find() || !mVer.find()) return null;
-            String roomId = mRoom.group(1);
-            int version = Integer.parseInt(mVer.group(1));
-            if (!isValidRoomId(roomId)) return null;
-            return new SessionPayload(roomId, version);
+            if (!mRoom.find() || !mVer.find() || !isValidRoomId(mRoom.group(1))) return null;
+            return new SessionPayload(mRoom.group(1), Integer.parseInt(mVer.group(1)));
         } catch (Exception e) {
             return null;
         }
     }
 
-    private static String hmacSha256(String data) {
+    private static String hmacSha256(byte[] secret, String data) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(SECRET_KEY, "HmacSHA256"));
-            byte[] raw = mac.doFinal(data.getBytes(StandardCharsets.UTF_8));
-            return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+            mac.init(new SecretKeySpec(secret, "HmacSHA256"));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception e) {
             throw new IllegalStateException("HMAC failure", e);
         }
@@ -148,37 +108,64 @@ public final class SecurityManager {
         return roomId != null && ROOM_ID_PATTERN.matcher(roomId).matches();
     }
 
+    /** Base name of a stored file to look up. Empty = refused. */
     public static String sanitizeFilename(String name) {
-        if (name == null) return "";
-        String cleaned = name.replace("\u0000", "").trim();
-        if (cleaned.isEmpty()) return "";
-        // Normalize Windows and POSIX slashes to extract basename safely
-        int lastSlash = Math.max(cleaned.lastIndexOf('/'), cleaned.lastIndexOf('\\'));
-        String base = lastSlash >= 0 ? cleaned.substring(lastSlash + 1) : cleaned;
-        base = new File(base).getName();
-        if (base.isEmpty() || ".".equals(base) || "..".equals(base)) return "";
+        if (name == null || name.indexOf('\0') >= 0) return "";
+        String base = baseName(name);
+        if (base.isEmpty() || base.startsWith(".") || base.matches(".*[<>:\"|?*].*")) return "";
         return base;
     }
 
-    public static String getSafeInlineMime(String filename) {
-        if (filename == null) return null;
-        int dot = filename.lastIndexOf('.');
-        if (dot < 0 || dot == filename.length() - 1) return null;
-        String ext = filename.substring(dot + 1).toLowerCase(Locale.ROOT);
-        return SAFE_INLINE_MIME.get(ext);
+    private static String baseName(String name) {
+        return name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1);
     }
 
-    public static boolean isAllowedWsOrigin(String originHeader, String hostHeader) {
-        if (originHeader == null || originHeader.isEmpty()) {
-            return true; // Non-browser clients may omit Origin; browsers always send it
+    /** Turns any name a device sends into one that works on Android, Windows, macOS and Linux. */
+    public static String storageFilename(String name) {
+        String base = baseName(name == null ? "" : name.trim());
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < base.length(); i++) {
+            char c = base.charAt(i);
+            // Text-direction marks can make "exe" look like "jpg"
+            if (c == '\u200E' || c == '\u200F' || (c >= '\u202A' && c <= '\u202E') || (c >= '\u2066' && c <= '\u2069')) continue;
+            sb.append(Character.isISOControl(c) || "<>:\"|?*".indexOf(c) >= 0 ? '_' : c);
         }
+        String out = sb.toString().replaceAll("^\\s+", "").replaceAll("[ .]+$", "");
+        if (out.isEmpty()) return "";
+        if (out.startsWith(".") || out.equals("_rooms") || RESERVED_NAME.matcher(out).matches()) out = "_" + out;
+
+        if (utf8Length(out) > MAX_NAME_BYTES) {
+            int dot = out.lastIndexOf('.');
+            String ext = dot > 0 && utf8Length(out.substring(dot)) <= 20 ? out.substring(dot) : "";
+            String stem = out.substring(0, out.length() - ext.length());
+            int room = MAX_NAME_BYTES - utf8Length(ext);
+            while (utf8Length(stem) > room) {
+                int cut = stem.length() - 1;
+                if (cut > 0 && Character.isSurrogatePair(stem.charAt(cut - 1), stem.charAt(cut))) cut -= 1;
+                stem = stem.substring(0, cut);
+            }
+            out = stem + ext;
+        }
+        return out;
+    }
+
+    private static int utf8Length(String s) {
+        return s.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    public static String getSafeInlineMime(String filename) {
+        int dot = filename.lastIndexOf('.');
+        return dot < 0 ? null : SAFE_INLINE_MIME.get(filename.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
+    /** Browsers always send Origin with sockets and writes; it must be this server's own address. */
+    public static boolean isAllowedOrigin(String originHeader, String hostHeader) {
+        if (originHeader == null || originHeader.isEmpty()) return true; // apps and command line tools
         if (hostHeader == null || hostHeader.isEmpty()) return false;
         try {
             URI uri = new URI(originHeader);
             String scheme = uri.getScheme();
-            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
-                return false;
-            }
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
             String authority = uri.getAuthority();
             return authority != null && authority.equalsIgnoreCase(hostHeader.trim());
         } catch (Exception e) {
@@ -196,59 +183,5 @@ public final class SecurityManager {
         } catch (Exception e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }
-    }
-
-    /**
-     * The single place a PIN is checked. Every entry point (POST /api/auth/verify,
-     * X-Session-PIN header, WebSocket auth) must call this so they share one
-     * brute-force counter per (client IP, room). See protocol/concepts.md.
-     *
-     * @param roomId    id of the existing room, or null if the room does not exist
-     * @param actualPin the room's PIN, or null if the room does not exist
-     */
-    public static synchronized PinCheck checkPin(String remoteIp, String roomId, String actualPin, String candidate) {
-        // Unknown rooms share one bucket so random room ids cannot grow the map
-        String key = "pin:" + remoteIp + ":" + (roomId != null ? roomId : "?unknown");
-        RateCheckResult limit = checkRateLimit(key);
-        if (!limit.allowed) {
-            return new PinCheck(false, true, limit.retryAfterSec);
-        }
-        if (roomId != null && pinsMatch(candidate, actualPin)) {
-            resetRateLimit(key);
-            return new PinCheck(true, false, 0);
-        }
-        recordFailure(key);
-        return new PinCheck(false, false, 0);
-    }
-
-    public static synchronized RateCheckResult checkRateLimit(String key) {
-        long now = System.currentTimeMillis();
-        if (RATE_BUCKETS.size() > PRUNE_THRESHOLD) {
-            RATE_BUCKETS.values().removeIf(b -> now > b.resetAt);
-        }
-        RateBucket bucket = RATE_BUCKETS.get(key);
-        if (bucket == null || now > bucket.resetAt) {
-            RATE_BUCKETS.put(key, new RateBucket(0, now + WINDOW_MS));
-            return new RateCheckResult(true, 0);
-        }
-        if (bucket.count >= MAX_ATTEMPTS) {
-            int retrySec = (int) Math.max(1L, (bucket.resetAt - now) / 1000L);
-            return new RateCheckResult(false, retrySec);
-        }
-        return new RateCheckResult(true, 0);
-    }
-
-    public static synchronized void recordFailure(String key) {
-        long now = System.currentTimeMillis();
-        RateBucket bucket = RATE_BUCKETS.get(key);
-        if (bucket == null || now > bucket.resetAt) {
-            RATE_BUCKETS.put(key, new RateBucket(1, now + WINDOW_MS));
-        } else {
-            bucket.count += 1;
-        }
-    }
-
-    public static synchronized void resetRateLimit(String key) {
-        RATE_BUCKETS.remove(key);
     }
 }

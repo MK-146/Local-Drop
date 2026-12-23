@@ -1,40 +1,29 @@
 package com.localdrop.host;
 
-import android.content.ContentResolver;
-import android.content.ContentValues;
-import android.content.Context;
-import android.database.Cursor;
-import android.net.Uri;
-import android.os.Build;
-import android.os.Environment;
-import android.provider.MediaStore;
-import android.provider.OpenableColumns;
-import androidx.core.content.FileProvider;
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
-import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
+/** Files of every room, in the app's own storage. */
 public class FileStore {
 
-    public static final int BUFFER_SIZE = 4 * 1024 * 1024; // 4 MB high-throughput disk buffer
     public static final String DIR_SENT = "SENT";
     public static final String DIR_RECEIVED = "RECEIVED";
-
-    public interface TransferProgressCallback {
-        void onProgress(String filename, long bytesCopied, long totalBytes);
-    }
+    private static final String PART_PREFIX = ".localdrop-";
+    private static final String SENT_LIST = ".sent";
 
     public static final class StoredFileInfo {
         public final String name;
@@ -48,330 +37,192 @@ public class FileStore {
         public final String url;
         public final String direction; // SENT or RECEIVED
 
-        public StoredFileInfo(
-                String name,
-                long size,
-                String formattedSize,
-                long modifiedAt,
-                boolean isImage,
-                boolean isVideo,
-                boolean isAudio,
-                boolean isPdf,
-                String url,
-                String direction
-        ) {
+        StoredFileInfo(String name, long size, long modifiedAt, String url, String direction) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
             this.name = name;
             this.size = size;
-            this.formattedSize = formattedSize;
+            this.formattedSize = formatBytes(size);
             this.modifiedAt = modifiedAt;
-            this.isImage = isImage;
-            this.isVideo = isVideo;
-            this.isAudio = isAudio;
-            this.isPdf = isPdf;
+            this.isImage = Arrays.asList("jpg", "jpeg", "png", "gif", "webp", "bmp").contains(ext);
+            this.isVideo = Arrays.asList("mp4", "webm", "mkv", "mov", "avi").contains(ext);
+            this.isAudio = Arrays.asList("mp3", "wav", "ogg", "m4a", "flac", "aac").contains(ext);
+            this.isPdf = ext.equals("pdf");
             this.url = url;
             this.direction = direction;
         }
     }
 
-    private final Context context;
-    private final File rootDir;
-    private final ConcurrentHashMap<String, String> directionMap = new ConcurrentHashMap<>();
+    /** An upload in progress. Hidden until {@link #commit}; {@link #close} deletes it if that never happened. */
+    public final class PartFile implements AutoCloseable {
+        private final String roomId;
+        private final File part;
+        private final FileOutputStream out;
+        private boolean committed = false;
 
-    public FileStore(Context context) {
-        this.context = context.getApplicationContext();
-        this.rootDir = new File(this.context.getFilesDir(), "localdrop_rooms");
-        if (!this.rootDir.exists()) {
-            this.rootDir.mkdirs();
+        private PartFile(String roomId) throws IOException {
+            this.roomId = roomId;
+            this.part = new File(getRoomDir(roomId), PART_PREFIX + UUID.randomUUID() + ".part");
+            this.out = new FileOutputStream(part);
+        }
+
+        public OutputStream stream() {
+            return out;
+        }
+
+        /** Gives the finished file its real name: "name.ext", then "name (1).ext", ... */
+        public File commit(String originalName, String direction) throws IOException {
+            out.close();
+            synchronized (FileStore.this) {
+                File target = uniqueFile(getRoomDir(roomId), originalName);
+                Files.move(part.toPath(), target.toPath());
+                committed = true;
+                if (DIR_SENT.equals(direction)) {
+                    sentNames(roomId).add(target.getName());
+                    saveSentNames(roomId);
+                }
+                return target;
+            }
+        }
+
+        @Override
+        public void close() {
+            try {
+                out.close();
+            } catch (IOException ignored) {
+            }
+            if (!committed) part.delete();
         }
     }
 
-    public File getRootDir() {
-        return rootDir;
+    private final File rootDir;
+    private final ConcurrentHashMap<String, Set<String>> sent = new ConcurrentHashMap<>();
+
+    public FileStore(File rootDir) {
+        this.rootDir = rootDir;
+        rootDir.mkdirs();
+        cleanUp();
+    }
+
+    /**
+     * Removes what an earlier run left behind: unfinished uploads, and private rooms, which
+     * live in memory and can never be opened again.
+     */
+    private void cleanUp() {
+        File[] rooms = rootDir.listFiles();
+        if (rooms == null) return;
+        for (File room : rooms) {
+            boolean main = room.getName().equals(RoomManager.DEFAULT_ROOM_ID);
+            File[] files = room.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                if (!main || f.getName().startsWith(PART_PREFIX)) f.delete();
+            }
+            if (!main) room.delete();
+        }
     }
 
     public File getRoomDir(String roomId) {
         File dir = new File(rootDir, roomId);
-        if (!dir.exists()) {
-            dir.mkdirs();
-        }
+        dir.mkdirs();
         return dir;
     }
 
-    public void markDirection(String roomId, String filename, String direction) {
-        directionMap.put(roomId + "/" + filename, direction);
+    public long freeBytes() {
+        return rootDir.getUsableSpace();
     }
 
-    public String getDirection(String roomId, String filename) {
-        String val = directionMap.get(roomId + "/" + filename);
-        return val != null ? val : DIR_RECEIVED;
+    public PartFile newPart(String roomId) throws IOException {
+        return new PartFile(roomId);
     }
 
-    public File getUniqueFile(File dir, String originalName) {
-        String safeName = SecurityManager.sanitizeFilename(originalName);
-        if (safeName.isEmpty()) {
-            safeName = "file_" + System.currentTimeMillis();
-        }
-        int dotIdx = safeName.lastIndexOf('.');
-        String base = dotIdx > 0 ? safeName.substring(0, dotIdx) : safeName;
-        String ext = dotIdx > 0 ? safeName.substring(dotIdx) : "";
-
-        File candidate = new File(dir, safeName);
-        int counter = 1;
-        while (candidate.exists()) {
-            candidate = new File(dir, base + " (" + counter + ")" + ext);
-            counter++;
+    private static File uniqueFile(File dir, String originalName) {
+        String safe = SecurityManager.storageFilename(originalName);
+        if (safe.isEmpty()) safe = "file_" + System.currentTimeMillis();
+        int dot = safe.lastIndexOf('.');
+        String stem = dot > 0 ? safe.substring(0, dot) : safe;
+        String ext = dot > 0 ? safe.substring(dot) : "";
+        File candidate = new File(dir, safe);
+        for (int i = 1; candidate.exists(); i++) {
+            candidate = new File(dir, stem + " (" + i + ")" + ext);
         }
         return candidate;
     }
 
-    public StoredFileInfo saveStreamToRoom(
-            String roomId,
-            String originalName,
-            InputStream inputStream,
-            boolean exportToDownloads,
-            String direction,
-            long expectedTotalBytes,
-            TransferProgressCallback progressCallback
-    ) throws IOException {
-        File roomDir = getRoomDir(roomId);
-        File targetFile = getUniqueFile(roomDir, originalName);
-
-        try (BufferedInputStream bis = new BufferedInputStream(inputStream, BUFFER_SIZE);
-             BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(targetFile), BUFFER_SIZE)) {
-            byte[] buffer = new byte[64 * 1024];
-            long totalRead = 0;
-            long lastNotify = 0;
-            int read;
-            while ((read = bis.read(buffer)) != -1) {
-                bos.write(buffer, 0, read);
-                totalRead += read;
-                if (progressCallback != null && totalRead - lastNotify >= 262144) {
-                    lastNotify = totalRead;
-                    progressCallback.onProgress(targetFile.getName(), totalRead, expectedTotalBytes);
-                }
-            }
-            bos.flush();
-            if (progressCallback != null) {
-                progressCallback.onProgress(targetFile.getName(), totalRead, totalRead);
-            }
-        } catch (IOException ex) {
-            targetFile.delete();
-            throw ex;
-        }
-
-        markDirection(roomId, targetFile.getName(), direction);
-
-        if (exportToDownloads) {
-            copyToPublicDownloads(targetFile);
-        }
-        return toFileInfo(roomId, targetFile);
-    }
-
-    public StoredFileInfo importContentUri(
-            String roomId,
-            Uri uri,
-            TransferProgressCallback progressCallback
-    ) throws IOException {
-        ContentResolver resolver = context.getContentResolver();
-        String displayName = "file_" + System.currentTimeMillis();
-        long expectedSize = -1L;
-
-        try (Cursor cursor = resolver.query(
-                uri,
-                new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE},
-                null,
-                null,
-                null
-        )) {
-            if (cursor != null && cursor.moveToFirst()) {
-                int nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
-                if (nameIdx >= 0) {
-                    String val = cursor.getString(nameIdx);
-                    if (val != null && !val.isEmpty()) displayName = val;
-                }
-                int sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE);
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                    expectedSize = cursor.getLong(sizeIdx);
-                }
-            }
-        }
-
-        try (InputStream stream = resolver.openInputStream(uri)) {
-            if (stream == null) return null;
-            return saveStreamToRoom(
-                    roomId,
-                    displayName,
-                    stream,
-                    false,
-                    DIR_SENT,
-                    expectedSize,
-                    progressCallback
-            );
-        }
-    }
-
-    public void copyToPublicDownloads(File file) {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ContentValues values = new ContentValues();
-                values.put(MediaStore.Downloads.DISPLAY_NAME, file.getName());
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/LocalDrop");
-                values.put(MediaStore.Downloads.IS_PENDING, 1);
-
-                ContentResolver resolver = context.getContentResolver();
-                Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
-                if (uri == null) return;
-
-                try (OutputStream out = resolver.openOutputStream(uri);
-                     InputStream in = new BufferedInputStream(new FileInputStream(file), 64 * 1024)) {
-                    if (out != null) {
-                        byte[] buf = new byte[64 * 1024];
-                        int n;
-                        while ((n = in.read(buf)) != -1) {
-                            out.write(buf, 0, n);
-                        }
-                    }
-                }
-                values.clear();
-                values.put(MediaStore.Downloads.IS_PENDING, 0);
-                resolver.update(uri, values, null, null);
-            } else {
-                @SuppressWarnings("deprecation")
-                File dlDir = new File(
-                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                        "LocalDrop"
-                );
-                if (!dlDir.exists()) dlDir.mkdirs();
-                File dest = getUniqueFile(dlDir, file.getName());
-                try (InputStream in = new BufferedInputStream(new FileInputStream(file), 64 * 1024);
-                     OutputStream out = new BufferedOutputStream(new FileOutputStream(dest), 64 * 1024)) {
-                    byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-    }
-
-    public Uri getShareUri(String roomId, String filename) {
-        File file = getFile(roomId, filename);
-        if (file == null) return null;
-        return FileProvider.getUriForFile(context, context.getPackageName() + ".fileprovider", file);
-    }
-
-    public String guessMimeType(String filename) {
-        String ext = filename.contains(".")
-                ? filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)
-                : "";
-        switch (ext) {
-            case "jpg":
-            case "jpeg": return "image/jpeg";
-            case "png": return "image/png";
-            case "gif": return "image/gif";
-            case "webp": return "image/webp";
-            case "mp4": return "video/mp4";
-            case "mkv": return "video/x-matroska";
-            case "mp3": return "audio/mpeg";
-            case "wav": return "audio/wav";
-            case "pdf": return "application/pdf";
-            case "txt": return "text/plain";
-            case "apk": return "application/vnd.android.package-archive";
-            default: return "*/*";
-        }
-    }
-
     public List<StoredFileInfo> listFiles(String roomId) {
-        File dir = getRoomDir(roomId);
-        File[] files = dir.listFiles();
+        File[] files = getRoomDir(roomId).listFiles();
         if (files == null) return Collections.emptyList();
-
         List<StoredFileInfo> result = new ArrayList<>();
         for (File f : files) {
-            if (f.isFile() && !f.getName().startsWith(".")) {
-                result.add(toFileInfo(roomId, f));
-            }
+            if (!f.getName().startsWith(".") && f.isFile()) result.add(toFileInfo(roomId, f));
         }
-        Collections.sort(result, new Comparator<StoredFileInfo>() {
-            @Override
-            public int compare(StoredFileInfo a, StoredFileInfo b) {
-                return Long.compare(b.modifiedAt, a.modifiedAt);
-            }
-        });
+        Collections.sort(result, (a, b) -> Long.compare(b.modifiedAt, a.modifiedAt));
         return result;
     }
 
+    /** The stored file, or null when the name is not acceptable or there is none. */
     public File getFile(String roomId, String filename) {
         String safe = SecurityManager.sanitizeFilename(filename);
         if (safe.isEmpty()) return null;
-        File dir = getRoomDir(roomId);
-        File file = new File(dir, safe);
-        try {
-            if (!file.getCanonicalPath().startsWith(dir.getCanonicalPath()) || !file.exists() || !file.isFile()) {
-                return null;
-            }
-            return file;
-        } catch (IOException e) {
-            return null;
-        }
+        File file = new File(getRoomDir(roomId), safe);
+        return file.isFile() ? file : null;
     }
 
     public boolean deleteFile(String roomId, String filename) {
         File f = getFile(roomId, filename);
-        if (f != null && f.delete()) {
-            directionMap.remove(roomId + "/" + f.getName());
-            return true;
+        if (f == null || !f.delete()) return false;
+        synchronized (this) {
+            if (sentNames(roomId).remove(f.getName())) saveSentNames(roomId);
         }
-        return false;
+        return true;
     }
 
     public StoredFileInfo toFileInfo(String roomId, File file) {
         String name = file.getName();
-        int dot = name.lastIndexOf('.');
-        String ext = (dot >= 0 && dot < name.length() - 1)
-                ? name.substring(dot + 1).toLowerCase(Locale.ROOT)
-                : "";
-        boolean isImage = ext.equals("jpg") || ext.equals("jpeg") || ext.equals("png")
-                || ext.equals("gif") || ext.equals("webp") || ext.equals("bmp");
-        boolean isVideo = ext.equals("mp4") || ext.equals("webm") || ext.equals("mkv")
-                || ext.equals("mov") || ext.equals("avi");
-        boolean isAudio = ext.equals("mp3") || ext.equals("wav") || ext.equals("ogg")
-                || ext.equals("m4a") || ext.equals("flac") || ext.equals("aac");
-        boolean isPdf = ext.equals("pdf");
+        String url = "/api/download/" + encode(name) + "?room=" + encode(roomId);
+        String direction = sentNames(roomId).contains(name) ? DIR_SENT : DIR_RECEIVED;
+        return new StoredFileInfo(name, file.length(), file.lastModified(), url, direction);
+    }
 
-        String url;
+    // Which files the phone's owner added (the rest came from other devices), one name per line
+
+    private Set<String> sentNames(String roomId) {
+        return sent.computeIfAbsent(roomId, id -> {
+            Set<String> names = Collections.synchronizedSet(new HashSet<>());
+            try {
+                names.addAll(Files.readAllLines(new File(getRoomDir(id), SENT_LIST).toPath(), StandardCharsets.UTF_8));
+            } catch (IOException | RuntimeException ignored) {
+                // none yet
+            }
+            return names;
+        });
+    }
+
+    private void saveSentNames(String roomId) {
         try {
-            String encName = URLEncoder.encode(name, "UTF-8").replace("+", "%20");
-            String encRoom = URLEncoder.encode(roomId, "UTF-8").replace("+", "%20");
-            url = "/api/download/" + encName + "?room=" + encRoom;
-        } catch (Exception e) {
-            url = "/api/download/" + name + "?room=" + roomId;
+            Files.write(new File(getRoomDir(roomId), SENT_LIST).toPath(), new ArrayList<>(sentNames(roomId)), StandardCharsets.UTF_8);
+        } catch (IOException ignored) {
+            // only the label in the list is lost
         }
+    }
 
-        return new StoredFileInfo(
-                name,
-                file.length(),
-                formatBytes(file.length()),
-                file.lastModified(),
-                isImage,
-                isVideo,
-                isAudio,
-                isPdf,
-                url,
-                getDirection(roomId, name)
-        );
+    static String encode(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (java.io.UnsupportedEncodingException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     public static String formatBytes(long bytes) {
         if (bytes <= 0) return "0 B";
-        final double k = 1024.0;
         final String[] sizes = {"B", "KB", "MB", "GB", "TB"};
-        int i = (int) Math.floor(Math.log10(bytes) / Math.log10(k));
-        if (i < 0) i = 0;
-        if (i >= sizes.length) i = sizes.length - 1;
-        double val = bytes / Math.pow(k, i);
+        int i = 0;
+        double val = bytes;
+        while (val >= 1024 && i < sizes.length - 1) {
+            val /= 1024;
+            i++;
+        }
         return String.format(Locale.US, "%.2f %s", val, sizes[i]).replace(".00 ", " ");
     }
 }

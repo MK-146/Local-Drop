@@ -310,6 +310,10 @@ function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
   const canCreate = Boolean(state.bootstrap?.publicMode || (allowClose && state.roomId));
   el.createRoomLobbyBtn.classList.toggle('hidden', !canCreate);
   el.lobbyDivider.classList.toggle('hidden', !canCreate);
+  document.getElementById('lobbyTitle').textContent = canCreate ? 'Join or Create Room' : 'Enter the PIN';
+  el.lobbySubtitle.textContent = canCreate
+    ? 'Enter the Room Code & 6-digit PIN, or create a new private room to transfer between PC & Phones.'
+    : 'The 6-digit PIN is shown by LocalDrop on the other device. Scanning its QR code fills it in.';
 
   setTimeout(() => {
     if (el.roomCodeInput.value) {
@@ -321,6 +325,7 @@ function showPinLock({ allowClose = false, prefillRoom = '' } = {}) {
 }
 
 function hidePinLock() {
+  el.pinInput.blur(); // closes the phone's keyboard
   el.pinLockModal.classList.add('hidden');
   el.pinErrorMsg.classList.add('hidden');
 }
@@ -569,7 +574,7 @@ function initConnectionWatch() {
 
   // The host's address changes when it joins another Wi-Fi or turns its hotspot on: keep the QR right
   setInterval(async () => {
-    if (!isHostDevice() || document.visibilityState === 'hidden') return;
+    if (!state.serverInfo?.isLocalHostClient || document.visibilityState === 'hidden') return;
     try {
       const data = await (await fetch('/api/info')).json();
       if (data.addresses && JSON.stringify(data.addresses) !== JSON.stringify(state.serverInfo.addresses)) {
@@ -735,7 +740,7 @@ async function fetchServerInfo() {
     }
 
     // Open Windows folder button only available when viewing on the local PC host
-    if (!data.isLocalHostClient || data.publicMode) {
+    if (!isHostDevice()) {
       el.openFolderBtn.style.display = 'none';
     } else {
       el.openFolderBtn.style.display = 'inline-flex';
@@ -795,6 +800,9 @@ function initUploadHandlers() {
       el.fileInput.value = '';
     }
   });
+
+  // Inside the Android app the system file picker is used, which cannot open the camera
+  if (/LocalDropApp/.test(navigator.userAgent)) document.querySelector('label[for=cameraInput]').remove();
 
   if (el.cameraInput) {
     el.cameraInput.addEventListener('change', (e) => {
@@ -1070,7 +1078,7 @@ async function fetchFiles() {
 // The host PC already has every file on disk, so it gets "Show in folder" instead of download buttons
 function isHostDevice() {
   const info = state.serverInfo;
-  return Boolean(info && info.isLocalHostClient && !info.publicMode);
+  return Boolean(info && info.isLocalHostClient && !info.publicMode && info.canOpenFolder !== false);
 }
 
 async function openHostFolder(fileName) {

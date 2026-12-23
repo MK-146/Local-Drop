@@ -172,10 +172,12 @@ test('cancel stops sending and leaves nothing on the PC', { skip }, async () => 
   const phone = await openPhone(s, relay.url);
   relay.slow(100 * 1024);
   const dir = tempDir();
-  await phone.setInputFiles('#fileInput', [file(dir, '1.bin', 6e6), file(dir, '2.bin', 6e6)]);
-  await phone.waitForFunction(() => parseInt(document.getElementById('progressPercent').textContent, 10) >= 5);
+  // Too big to fit in the system's network buffers, or the first file could arrive whole after Cancel
+  await phone.setInputFiles('#fileInput', [file(dir, '1.bin', 60e6), file(dir, '2.bin', 6e6)]);
+  await phone.waitForFunction(() => parseInt(document.getElementById('progressPercent').textContent, 10) >= 2);
   await phone.locator('#cancelUploadBtn').click();
   await phone.locator('#uploadProgressCard').waitFor({ state: 'hidden' });
+  relay.slow(Infinity); // what is already on its way arrives at once
   assert.ok(await until(() => fs.readdirSync(s.received).length === 0));
 });
 

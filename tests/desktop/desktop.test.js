@@ -33,18 +33,23 @@ function launch(dir) {
 const close = (child) => execFileSync('taskkill', ['/PID', String(child.pid)], { stdio: 'pipe' }); // like clicking X
 test.after(() => running.forEach((c) => c.exitCode === null && c.kill()));
 
-async function windowPage() {
-  const ok = await until(() => request(`http://127.0.0.1:${CDP}/json/version`).then(() => true, () => false), 20000);
-  assert.ok(ok, 'app window opened');
+async function windowPage(app) {
+  const answers = (port) => request(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false);
+  // The very first WebView2 start on a slow PC can take most of a minute
+  const ok = await until(async () => app.exitCode !== null || (await answers(CDP)), 90000);
+  if (!ok || app.exitCode !== null) {
+    const processes = execFileSync('tasklist', { encoding: 'utf8' }).split(/\r?\n/).filter((l) => /localdrop|webview/i.test(l));
+    assert.fail(`app window did not open; exit code: ${app.exitCode}, server on 5050: ${await answers(5050)}, processes:\n${processes.join('\n')}`);
+  }
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP}`);
   const page = await until(() => browser.contexts()[0]?.pages().find((p) => p.url().startsWith('http://localhost')), 10000);
   return { browser, page };
 }
 
-test('install to daily use: window, phone transfer, second start, quit guard, restart', { timeout: 120000 }, async () => {
+test('install to daily use: window, phone transfer, second start, quit guard, restart', { timeout: 300000 }, async () => {
   const dir = tempDir();
   const app = launch(dir);
-  let { browser, page } = await windowPage();
+  let { browser, page } = await windowPage(app);
   const base = `http://127.0.0.1:${new URL(page.url()).port}`;
   await page.locator('#currentPinDisplay', { hasText: /^\d{6}$/ }).waitFor();
   const pin = await page.locator('#currentPinDisplay').textContent();
@@ -73,7 +78,7 @@ test('install to daily use: window, phone transfer, second start, quit guard, re
 
   // After a restart the phone is still paired
   const again = launch(dir);
-  ({ browser, page } = await windowPage());
+  ({ browser, page } = await windowPage(again));
   await page.locator('#currentPinDisplay', { hasText: pin }).waitFor();
   const lan2 = lan.replace(/:\d+$/, `:${new URL(page.url()).port}`);
   assert.equal((await request(`${lan2}/api/files`, { headers: { Cookie: cookie } })).status, 200);

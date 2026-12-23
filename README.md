@@ -1,28 +1,36 @@
 # LocalDrop
 
-Offline file and clipboard transfer between PC and phones over local Wi-Fi or hotspot. No internet, no cloud.
+Send files and copied text between Windows PCs, Android phones and iPhones over local Wi-Fi or a phone hotspot. No internet, no cloud, no account.
 
-This is a monorepo. Each top-level folder builds and ships on its own, and depends on other folders only through versioned artifacts (crate version, AAR, built web-ui bundle), never by importing their source.
+| Host (runs LocalDrop) | Who can join |
+| --- | --- |
+| Windows app | Android (app or browser), iPhone (browser), other PCs (browser) |
+| Android app | The same |
 
-| Folder | What | Status |
-| --- | --- | --- |
-| [`protocol/`](protocol/) | HTTP + WebSocket API spec | v1.0 written |
-| [`core/`](core/) | Rust server library, headless server, Android bindings | server + library working (46/46 contract tests); Android bindings planned |
-| [`web-ui/`](web-ui/) | Shared browser front-end | working |
-| [`desktop/`](desktop/) | Tauri desktop app | working (dev build); installer planned |
-| [`android/`](android/) | Android app (host + client) | working prototype (Java) |
-| [`website/`](website/) | Landing page and downloads | planned |
-| [`tests/contract/`](tests/contract/) | API tests run against any server | 46 passing on legacy-node and Rust |
-| [`legacy-node/`](legacy-node/) | Original Node.js server, reference until `core/` is ready | working |
+Many devices can join at once. Two iPhones alone cannot: one device has to be a host.
 
-## Run the current version
+## Folders
 
-```powershell
-cd legacy-node
-npm install
-npm start
-```
+Each folder builds and ships on its own.
 
-## Releases
+| Folder | What |
+| --- | --- |
+| [`protocol/`](protocol/) | HTTP and WebSocket rules that every host follows (v1.1) |
+| [`core/`](core/) | Rust server: library and headless program |
+| [`web-ui/`](web-ui/) | The page that browsers and both apps show |
+| [`desktop/`](desktop/) | Windows app and installer (Tauri) |
+| [`android/`](android/) | Android app: host, or join another device |
+| [`website/`](website/) | Download page |
+| [`tests/`](tests/) | `contract` (protocol), `scenarios` (real-world trouble), `ui` (browser), `desktop` (Windows app) |
+| [`legacy-node/`](legacy-node/) | The first version in Node.js, kept for reference. Protocol 1.0, without the later safety fixes: do not use it for real files |
 
-Each product is versioned and tagged separately, e.g. `core-v0.1.0`, `desktop-v0.1.0`, `android-v0.1.0`.
+## Security
+
+A device needs the 6-digit PIN from the QR code. Guessing is blocked after 8 wrong tries. Traffic is plain HTTP and **not encrypted**: use a hotspot with a password when you do not trust the network.
+
+## Release
+
+1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too).
+2. Once: create the Android signing key ([how](android/README.md#release-apk)) and add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+3. Push a tag such as `v1.0.0`. GitHub tests everything, builds both apps and makes a draft release.
+4. Try the files from the draft, then publish it. The website's download buttons then work.

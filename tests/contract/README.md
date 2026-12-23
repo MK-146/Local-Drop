@@ -1,7 +1,7 @@
 # tests/contract
 
 Black-box tests for the LocalDrop protocol ([`../../protocol/`](../../protocol/)).
-They talk to a server only over HTTP and WebSocket, so the same suite checks any server: legacy Node today, the Rust `localdrop-server` later, the desktop and Android hosts.
+They talk to a server only over HTTP and WebSocket, so the same suite checks any server: Rust, Android and the old Node.js one.
 
 Needs Node.js 22+.
 
@@ -21,6 +21,14 @@ This starts `../../legacy-node/server.js` as a separate process with the test pr
 cargo build -p localdrop-server   # from the repo root
 cd tests/contract
 npm run test:rust
+```
+
+## Run against the Android server
+
+```powershell
+cd android; .\gradlew :server:devServer
+cd ..\tests\contract
+npm run test:android
 ```
 
 ## Run against any other server
@@ -60,4 +68,4 @@ Never run a real deployment with `TRUST_PROXY=1` unless it really sits behind on
 | `05-clipboard` | Add, list, delete, clear, limits, isolation |
 | `06-multi-device` | Origin check, 3+ devices, presence, live events, moving rooms, planned send-to-one (todo) |
 
-Not covered yet: LAN mode (`main` room, localhost trust), storage quota, file expiry. These are still tested in `../../legacy-node/test/`.
+LAN mode, broken connections, restarts and load are covered by [`../scenarios/`](../scenarios/). Not covered: storage quota and file expiry against a running server.

@@ -2,7 +2,7 @@
 
 Agreed direction. Each item moves into the main spec, with contract tests, when it is built.
 
-## 1. Send to one device (v1.1)
+## 1. Send to one device
 
 Goal: in a room with many devices, send a file or clipboard item to one device instead of everyone.
 
@@ -15,12 +15,12 @@ Goal: in a room with many devices, send a file or clipboard item to one device i
 
 Note: this is a convenience filter, not a security boundary. Everyone in a room shares the PIN.
 
-## 2. Host discovery (v1.1)
+## 2. Host discovery
 
 Apps in join mode find hosts on the same network without a QR code.
 
 - Host advertises mDNS / DNS-SD service `_localdrop._tcp.local` with TXT records: `v=1`, `name=<hostname>`, `mode=local`.
-- `GET /api/hello` (auth: none) returns `{ "app": "localdrop", "protocol": "1.1", "name": string }` so a client can confirm a host before showing it.
+- `GET /api/hello` (auth: none) returns `{ "app": "localdrop", "protocol": string, "name": string }` so a client can confirm a host before showing it.
 - Browsers cannot browse mDNS: they keep using the QR code.
 
 ## 3. Transfer progress per device

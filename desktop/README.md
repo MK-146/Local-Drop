@@ -1,31 +1,30 @@
 # desktop (Tauri)
 
-LocalDrop desktop app. It runs the Rust core server on this PC (LAN mode) and shows the shared web UI in a native window. Phones and other devices join by scanning the QR code in the window.
+LocalDrop for Windows. It runs the Rust core server on this PC (LAN mode) and shows the shared web UI in its own window. Other devices join by scanning the QR code in the window.
 
-- Server port: 5050, or any free port if 5050 is taken.
+- Port 5050, or a free one when 5050 is taken.
 - Received files: `Downloads/LocalDrop`.
-- This PC is trusted as the host (window loads `http://localhost`), so it needs no PIN. Other devices need the PIN / QR code.
+- This PC is the host and needs no PIN. Other devices need the PIN or QR code, and stay paired after a restart.
+- Starting it twice brings the first window forward. Closing it during a transfer asks first. Windows does not go to sleep while files move.
 
-Depends on (by version / built files, never by source import):
+Uses the `localdrop-core` crate from `../core/` and the files of `../web-ui/`, which are bundled in the app.
 
-- `localdrop-core` crate from `../core/`
-- `../web-ui/` files, bundled as app resources
+## Build
 
-## Build and run (Windows)
-
-Needs Rust (MSVC toolchain), Visual Studio Build Tools (C++ workload) and the WebView2 runtime (built into Windows 11).
+Needs Rust (MSVC toolchain), Visual Studio Build Tools (C++ workload), Node.js and WebView2 (part of Windows 11; the installer adds it when missing).
 
 ```powershell
-cargo build -p localdrop-desktop
-.\target\debug\localdrop-desktop.exe
+cd desktop
+npm install
+npx tauri build --bundles nsis
 ```
 
-Windows Firewall asks once to allow LocalDrop on private networks: allow it, or phones cannot connect.
+The installer is written to `target/release/bundle/nsis/`. It installs for the current user and needs no administrator. It is not signed, so Windows SmartScreen shows a warning.
 
-## Installer
+Windows Firewall asks once to allow LocalDrop. Allow it, or other devices cannot connect.
 
-Not set up yet. Needs the Tauri CLI (`cargo install tauri-cli --version "^2"`), then `cargo tauri build` from `desktop/src-tauri`.
+Test: [`../tests/desktop/`](../tests/desktop/). For tests, `LOCALDROP_RECEIVED_DIR` and `LOCALDROP_DATA_DIR` move its folders.
 
-## Not done yet
+## Not done
 
-Tray icon, start on login, auto-update, code signing, real app icon (current one is a placeholder).
+Code signing, auto-update, tray icon, start on login. macOS and Linux builds are configured but have never been built or tested.

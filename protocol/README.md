@@ -9,7 +9,9 @@ The rulebook every LocalDrop server and client follows. If code and this folder 
 | [websocket.md](websocket.md) | Live connection: messages client to server and server to client |
 | [planned.md](planned.md) | Agreed next additions (targeted send, discovery). Not implemented yet |
 
-Protocol version: **1.0** (matches `legacy-node/` at the time of writing).
+Protocol version: **1.1**. The Rust core and the Android host implement it. `legacy-node/` stays at 1.0.
+
+New in 1.1: downloads can be resumed, pairing survives a restart, requests from other websites are refused, a home server needs a paired device to open a private room, `507` when the disk is full.
 
 Conformance is checked by [`../tests/contract/`](../tests/contract/), which runs against any server URL.
 

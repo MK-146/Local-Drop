@@ -1,4 +1,4 @@
-# WebSocket (v1.0)
+# WebSocket (v1.1)
 
 ## Connecting
 
@@ -39,6 +39,10 @@ Unknown events and invalid JSON are ignored.
 Types `Device`, `File`, `Item`: see [http-api.md](http-api.md).
 
 Room events go **only** to authorized sockets of that room.
+
+## Slow devices
+
+A device that stops reading is disconnected when 256 messages wait for it. It reconnects and reloads the lists, so it misses nothing.
 
 ## Keep-alive
 

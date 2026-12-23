@@ -13,7 +13,8 @@
 - Room ID: 3–24 chars, `[a-zA-Z0-9_-]`. Generated IDs are 6 chars from `abcdefghjkmnpqrstuvwxyz23456789`, lowercase.
 - PIN: 6 digits (`100000`–`999999`).
 - Room `main` exists only in **LAN mode** and stores files in the host's main received-files folder.
-- Rooms are held in memory. Restarting the host drops all rooms except `main`, and gives `main` a new PIN unless one is fixed in config.
+- Rooms are held in memory. Restarting the host drops all rooms except `main`. A host with a state file (`STATE_FILE`; both apps use one) keeps the PIN, cookie secret and session version of `main`, so paired devices stay paired. Without one, `main` gets a new PIN unless one is fixed in config.
+- In LAN mode only a paired device may create a room.
 
 ## Devices
 
@@ -26,7 +27,7 @@
 | | LAN mode (default) | Public mode |
 | --- | --- | --- |
 | `main` room | Yes | No |
-| Localhost trust (host PC needs no PIN) | Yes, if `LOCAL_DEV_TRUST` and request is direct (no proxy headers) | Never |
+| Localhost trust (host PC needs no PIN) | Yes, if `LOCAL_DEV_TRUST` and the request comes straight from this machine, to a loopback host name, and not from another website. Android hosts never trust localhost, because every app on a phone shares it | Never |
 | Default file size limit | None | 100 MB |
 | Default total storage limit | None | 500 MB |
 | Default file expiry | Off | 30 min |
@@ -36,11 +37,15 @@
 
 A request is authorized for a room by the **first** of these that succeeds:
 
-1. **Session cookie** `localdrop_session`: HttpOnly, SameSite=Lax, 24 h, signed. Set by room creation, PIN verify, PIN regenerate. Valid only while the room's `sessionVersion` is unchanged.
+1. **Session cookie** `localdrop_session`: HttpOnly, SameSite=Lax, 30 days when the host has a state file and 24 h otherwise, signed. Set by room creation, PIN verify, PIN regenerate. Valid only while the room's `sessionVersion` is unchanged.
 2. **PIN header** `X-Session-PIN` (for non-browser clients), room chosen by `?room=` / `X-Room-Id` / body `roomId`, default `main` in LAN mode.
 3. **Localhost trust** (LAN mode only, see above).
 
 The room a request targets is taken from, in order: query `room`, header `X-Room-Id`, body `roomId`. A cookie for room A does not authorize a request that names room B.
+
+### Requests from other websites
+
+A browser says where a request comes from (`Sec-Fetch-Site`, `Origin`). A write to `/api/` from another website is refused with `403`, and localhost trust is not given to it. Clients that are not browsers send neither header and are not affected.
 
 ### Brute-force protection
 
@@ -63,7 +68,7 @@ The QR code encodes `<baseUrl>/[?room=<id>]#pin=<pin>`. The PIN is in the URL fr
 | Setting | Meaning |
 | --- | --- |
 | `MAX_FILE_SIZE_MB` | Per file. Over limit: `413` |
-| `MAX_TOTAL_STORAGE_MB` | All rooms together, checked while streaming. Over limit: `507` |
+| `MAX_TOTAL_STORAGE_MB` | All rooms together, checked while streaming. Over limit, or disk full: `507` |
 | `MAX_FILES_PER_UPLOAD` | Files per request (default 50). Over: `400` |
 | `FILE_TTL_MINUTES` | Files older than this are deleted; devices get `file_deleted` |
 | Clipboard | 50 items per room, newest first; text max 20 000 chars |

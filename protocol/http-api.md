@@ -1,4 +1,4 @@
-# HTTP API (v1.0)
+# HTTP API (v1.1)
 
 All JSON bodies are UTF-8. Request body limit for JSON: 1 MB.
 "Auth" column: **room** = needs room authorization (see [concepts.md](concepts.md#authentication)); **none** = open.
@@ -9,6 +9,7 @@ All JSON bodies are UTF-8. Request body limit for JSON: 1 MB.
 | --- | --- | --- |
 | `400` | Bad input, malformed JSON | `{ "error": string }` |
 | `401` | Room auth missing / wrong | `{ "error": string, "needAuth": true, "publicMode": bool }` |
+| `403` | A write from another website (see [concepts.md](concepts.md#requests-from-other-websites)) | `{ "error": string }` |
 | `429` | Rate limited. Has `Retry-After` header (seconds) | `{ "error": string }` |
 | `500` | Server error | `{ "error": string }` |
 
@@ -22,8 +23,9 @@ All JSON bodies are UTF-8. Request body limit for JSON: 1 MB.
 
 ### `GET /health` — auth: none
 ```json
-{ "status": "ok", "mode": "local" | "public", "uptimeSec": 12, "activeRooms": 1 }
+{ "status": "ok", "protocol": "1.1", "version": "1.0.0", "mode": "local" | "public", "uptimeSec": 12, "activeRooms": 1 }
 ```
+`version` is the host program's own version and may be missing.
 
 ### `GET /api/bootstrap` — auth: none
 Safe metadata before login. Tells the client whether it is already authorized.
@@ -39,7 +41,7 @@ Safe metadata before login. Tells the client whether it is already authorized.
 
 ## Rooms and auth
 
-### `POST /api/rooms` — auth: none, rate limited (room-create counter)
+### `POST /api/rooms` — auth: none in public mode, any paired device in LAN mode; rate limited (room-create counter)
 Body (optional): `{ "name": string }` (trimmed, max 40).
 `201`, sets session cookie for the new room:
 ```json
@@ -83,10 +85,11 @@ New PIN, `sessionVersion` + 1. Every other cookie for this room stops working. E
   "devices": [ { "id": "uuid", "name": "Android Phone", "type": "phone", "joinedAt": 1734000000000 } ],
   "activeClients": 1,
   "saveDirectory": "C:\\...\\received_files" | null,
+  "canOpenFolder": false,
   "limits": { "maxFileSizeBytes": 0, "maxTotalStorageBytes": 0, "fileTtlMinutes": 0 }
 }
 ```
-`addresses` is empty and `saveDirectory` is `null` in public mode.
+`addresses` is empty and `saveDirectory` is `null` in public mode. `canOpenFolder` is sent as `false` by hosts without `open-folder` (Android); when it is missing, a localhost client may use it.
 
 ### `GET /api/qr?ip=<ip>` — auth: room
 QR for a different host interface. `ip` is used only if it is one of the host's own addresses (LAN mode).
@@ -115,25 +118,27 @@ File object (used in list, upload, events):
 `multipart/form-data`, field name `files`, one or more files.
 
 - Filenames are reduced to their base name. On collision the server renames to `name (1).ext`, `name (2).ext`, ...
-- Original names are read as UTF-8.
+- Original names are read as UTF-8. Characters and names that Windows cannot store are replaced (`what?.txt` becomes `what_.txt`), and invisible text-direction characters are removed.
+- A file appears in lists only when it has arrived completely. A broken upload leaves nothing behind. When one file of a request fails, none of that request is kept.
 
 | Status | Body |
 | --- | --- |
 | `200` | `{ "success": true, "message": string, "files": File[] }` and room gets `files_received` |
 | `400` | No files, or too many files |
 | `413` | A file is over `MAX_FILE_SIZE_MB` |
-| `507` | Total storage limit reached (partial file is removed) |
+| `507` | Total storage limit reached, or the disk is full |
 
 ### `GET /api/download/:filename[?inline=true]` — auth: room
 - Default: `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename*=UTF-8''<name>`, `Content-Length`.
 - `inline=true` **and** a safe media type (jpg, jpeg, png, gif, webp, bmp, mp4, webm, mp3, wav, ogg, m4a, flac, aac): real MIME type, `Content-Security-Policy: default-src 'none'; sandbox`. Any other type (HTML, SVG, ...) is still sent as an attachment.
+- Resume: responses carry `Accept-Ranges: bytes` and an `ETag`. A single `Range` gives `206` with `Content-Range`; `If-Range` with an old `ETag` gives the whole file again with `200`; a range past the end gives `416`.
 - `400` invalid name, `404` not found.
 
 ### `DELETE /api/files/:filename` — auth: room
 `{ "success": true, "message": string }`, room gets `file_deleted`. `404` if missing.
 
-### `POST /api/open-folder` — auth: room
-Opens the room folder in the host's file manager. Only for a direct localhost request in LAN mode, else `403`.
+### `POST /api/open-folder[?file=<name>]` — auth: room
+Opens the room folder, with `file` selected if given, in the host's file manager. Only for a direct localhost request in LAN mode, else `403`.
 
 ## Clipboard
 

@@ -20,6 +20,10 @@ pub struct Config {
     /// Fixed PIN for the `main` room in LAN mode.
     pub default_pin: Option<String>,
     pub session_secret: Vec<u8>,
+    /// LAN mode: remembers the PIN and paired devices across restarts. None = start fresh each time.
+    pub state_file: Option<PathBuf>,
+    /// Session version restored from the state file (1 = fresh).
+    pub session_version: u64,
     pub received_dir: PathBuf,
     pub web_ui_dir: PathBuf,
     pub disk_buffer_size: usize,
@@ -68,19 +72,28 @@ impl Config {
         let pin_max: u32 = parse_num(get("PIN_RATE_LIMIT_MAX"), 8);
         let pin_window: u64 = parse_num(get("PIN_RATE_LIMIT_WINDOW_MS"), 5 * 60 * 1000);
 
-        let session_secret = match get("SESSION_SECRET").filter(|s| !s.is_empty()) {
-            Some(s) => s.as_bytes().to_vec(),
-            None => {
-                let mut b = vec![0u8; 32];
-                rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
-                b
-            }
-        };
-
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let abs = |p: &str| {
             let pb = PathBuf::from(p);
             if pb.is_absolute() { pb } else { cwd.join(pb) }
+        };
+
+        let state_file = get("STATE_FILE").filter(|s| !s.trim().is_empty() && !public_mode).map(|s| abs(s.trim()));
+        let saved = state_file.as_deref().and_then(crate::state_file::load);
+        let session_secret = match get("SESSION_SECRET").filter(|s| !s.is_empty()) {
+            Some(s) => s.as_bytes().to_vec(),
+            None => saved.as_ref().map(|s| s.secret.clone()).unwrap_or_else(|| {
+                let mut b = vec![0u8; 32];
+                rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+                b
+            }),
+        };
+        let env_pin = get("PIN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        // A PIN set to something else than last time revokes devices paired with the old one
+        let session_version = match (&saved, &env_pin) {
+            (Some(s), Some(p)) if *p != s.pin => s.session_version + 1,
+            (Some(s), _) => s.session_version,
+            (None, _) => 1,
         };
 
         Config {
@@ -99,8 +112,10 @@ impl Config {
                         .collect()
                 })
                 .unwrap_or_default(),
-            default_pin: get("PIN").map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+            default_pin: env_pin.or_else(|| saved.map(|s| s.pin)),
             session_secret,
+            state_file,
+            session_version,
             received_dir: abs(get("RECEIVED_DIR").map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("received_files")),
             web_ui_dir: abs(get("WEB_UI_DIR").map(String::as_str).filter(|s| !s.is_empty()).unwrap_or("web-ui")),
             disk_buffer_size: 4 * 1024 * 1024,

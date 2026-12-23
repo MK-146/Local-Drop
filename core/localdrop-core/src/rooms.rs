@@ -66,6 +66,8 @@ pub struct RoomManager {
     pub rooms: HashMap<String, Room>,
     received_dir: PathBuf,
     public_mode: bool,
+    state_file: Option<PathBuf>,
+    session_secret: Vec<u8>,
 }
 
 fn truncate_chars(s: &str, max: usize) -> String {
@@ -75,12 +77,34 @@ fn truncate_chars(s: &str, max: usize) -> String {
 impl RoomManager {
     pub fn new(config: &Config) -> std::io::Result<Self> {
         std::fs::create_dir_all(&config.received_dir)?;
-        let mut m = RoomManager { rooms: HashMap::new(), received_dir: config.received_dir.clone(), public_mode: config.public_mode };
-        if !config.public_mode {
+        let mut m = RoomManager {
+            rooms: HashMap::new(),
+            received_dir: config.received_dir.clone(),
+            public_mode: config.public_mode,
+            state_file: config.state_file.clone(),
+            session_secret: config.session_secret.clone(),
+        };
+        if config.public_mode {
+            // Rooms live in memory: files of rooms from before a restart can never be reached again
+            let _ = std::fs::remove_dir_all(config.received_dir.join("_rooms"));
+        } else {
             let pin = config.default_pin.clone().unwrap_or_else(generate_pin);
             m.create_room(Some(DEFAULT_ROOM_ID.into()), Some("Main Local Room".into()), Some(pin), true)?;
+            if let Some(main) = m.rooms.get_mut(DEFAULT_ROOM_ID) {
+                main.session_version = config.session_version;
+            }
+            m.save_state();
         }
         Ok(m)
+    }
+
+    /// Remember the main room's PIN. Failing to save only costs re-pairing after a restart.
+    fn save_state(&self) {
+        let (Some(path), Some(main)) = (&self.state_file, self.rooms.get(DEFAULT_ROOM_ID)) else { return };
+        let saved = crate::state_file::Saved { pin: main.pin.clone(), secret: self.session_secret.clone(), session_version: main.session_version };
+        if let Err(e) = crate::state_file::save(path, &saved) {
+            eprintln!("Could not save {}: {e}", path.display());
+        }
     }
 
     pub fn room_dir(&self, room_id: &str) -> PathBuf {
@@ -143,7 +167,9 @@ impl RoomManager {
         room.pin = generate_pin();
         room.session_version += 1;
         room.touch();
-        Some(room.pin.clone())
+        let pin = room.pin.clone();
+        self.save_state();
+        Some(pin)
     }
 
     pub fn add_clipboard_item(&mut self, id: &str, text: &str, sender: &str) -> Option<ClipboardItem> {
@@ -183,7 +209,7 @@ impl RoomManager {
         let device = Device {
             id: client_id.to_string(),
             name: truncate_chars(if name.is_empty() { "Device" } else { name }, 40),
-            kind: if kind.is_empty() { "other".into() } else { kind.to_string() },
+            kind: if kind.is_empty() { "other".into() } else { truncate_chars(kind, 20) },
             joined_at: now_ms(),
         };
         match room.devices.iter_mut().find(|d| d.id == client_id) {

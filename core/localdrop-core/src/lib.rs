@@ -9,11 +9,12 @@ pub mod net;
 pub mod rooms;
 pub mod routes;
 pub mod security;
+pub mod state_file;
 pub mod storage;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -27,7 +28,7 @@ use rooms::RoomManager;
 use security::{now_ms, RateLimiter};
 
 /// Protocol version this crate implements (see protocol/README.md).
-pub const PROTOCOL_VERSION: &str = "1.0";
+pub const PROTOCOL_VERSION: &str = "1.1";
 
 pub struct AppState {
     pub config: Config,
@@ -38,20 +39,40 @@ pub struct AppState {
     pub clients: Mutex<HashMap<String, WsClient>>,
     /// Bytes currently being written by uploads (for the total storage quota).
     pub in_flight_bytes: AtomicU64,
+    /// Uploads and downloads running right now (apps use it to stay awake and to warn on quit).
+    pub active_transfers: AtomicUsize,
     pub started: Instant,
 }
 
 pub type SharedState = Arc<AppState>;
 
+/// Counts one running transfer until dropped.
+pub(crate) struct TransferGuard(SharedState);
+
+impl TransferGuard {
+    pub(crate) fn new(state: &SharedState) -> Self {
+        state.active_transfers.fetch_add(1, Ordering::SeqCst);
+        TransferGuard(state.clone())
+    }
+}
+
+impl Drop for TransferGuard {
+    fn drop(&mut self) {
+        self.0.active_transfers.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 impl AppState {
     pub fn new(config: Config) -> std::io::Result<SharedState> {
         let rooms = RoomManager::new(&config)?;
+        storage::remove_stale_parts(&config.received_dir);
         Ok(Arc::new(AppState {
             pin_limiter: RateLimiter::new(config.pin_rate_limit_max, config.pin_rate_limit_window_ms),
             create_limiter: RateLimiter::new(config.room_create_rate_limit_max, config.room_create_rate_limit_window_ms),
             rooms: Mutex::new(rooms),
             clients: Mutex::new(HashMap::new()),
             in_flight_bytes: AtomicU64::new(0),
+            active_transfers: AtomicUsize::new(0),
             started: Instant::now(),
             config,
         }))

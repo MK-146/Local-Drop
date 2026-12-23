@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::rooms::Room;
-use crate::security::{encode_uri_component, extension_lower, sanitize_filename};
+use crate::security::{encode_uri_component, extension_lower, storage_filename};
 
 /// Same output as legacy-node `formatBytes`: "0 B", "1.5 KB", "120.56 MB".
 pub fn format_bytes(bytes: u64) -> String {
@@ -106,28 +106,73 @@ pub fn directory_size(dir: &Path) -> u64 {
         .sum()
 }
 
-/// Create a new file with a unique name: "name.ext", then "name (1).ext", ...
-/// Uses create-new so two uploads with the same name can never overwrite each other.
-pub fn create_unique_file(dir: &Path, original: &str) -> io::Result<(String, PathBuf, fs::File)> {
-    let safe = {
-        let s = sanitize_filename(original);
-        if s.is_empty() { format!("file_{}", crate::security::now_ms()) } else { s }
-    };
-    let path = Path::new(&safe);
-    let ext = path.extension().and_then(|e| e.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-    let stem = if ext.is_empty() { safe.clone() } else { safe[..safe.len() - ext.len()].to_string() };
+const PART_PREFIX: &str = ".localdrop-";
+const PART_SUFFIX: &str = ".part";
 
-    let mut counter = 0u32;
-    loop {
-        let candidate = if counter == 0 { safe.clone() } else { format!("{stem} ({counter}){ext}") };
-        let full = dir.join(&candidate);
-        match fs::OpenOptions::new().write(true).create_new(true).open(&full) {
-            Ok(f) => return Ok((candidate, full, f)),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => counter += 1,
-            Err(e) => return Err(e),
+/// An upload in progress. Hidden until [`PartFile::commit`]; deleted if dropped before that
+/// (connection lost, request refused, server shutting down).
+pub struct PartFile {
+    path: PathBuf,
+    committed: bool,
+}
+
+impl PartFile {
+    pub fn create(dir: &Path) -> io::Result<(PartFile, fs::File)> {
+        let path = dir.join(format!("{PART_PREFIX}{}{PART_SUFFIX}", uuid::Uuid::new_v4()));
+        let file = fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
+        Ok((PartFile { path, committed: false }, file))
+    }
+
+    /// Give the finished file its real name: "name.ext", then "name (1).ext", ...
+    pub fn commit(mut self, dir: &Path, original: &str) -> io::Result<(String, u64)> {
+        // Rename replaces existing files, so finding a free name and using it must not interleave
+        static NAMING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = NAMING.lock().unwrap_or_else(|e| e.into_inner());
+
+        let safe = match storage_filename(original) {
+            s if s.is_empty() => format!("file_{}", crate::security::now_ms()),
+            s => s,
+        };
+        let (stem, ext) = match safe.rfind('.') {
+            Some(i) if i > 0 => safe.split_at(i),
+            _ => (safe.as_str(), ""),
+        };
+        let mut name = safe.clone();
+        let mut counter = 0u32;
+        while fs::symlink_metadata(dir.join(&name)).is_ok() {
+            counter += 1;
+            name = format!("{stem} ({counter}){ext}");
         }
-        if counter > 100_000 {
-            return Err(io::Error::other("could not find a free file name"));
+        let target = dir.join(&name);
+        fs::rename(&self.path, &target)?;
+        self.committed = true;
+        Ok((name, fs::metadata(&target).map(|m| mtime_ms(&m)).unwrap_or(0)))
+    }
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Remove uploads that a crash or power cut left behind. Recent ones may belong to
+/// another running server, so they stay.
+pub fn remove_stale_parts(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.filter_map(|e| e.ok()) {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name == "_rooms" {
+            for room in fs::read_dir(e.path()).into_iter().flatten().filter_map(|r| r.ok()) {
+                remove_stale_parts(&room.path());
+            }
+        } else if name.starts_with(PART_PREFIX) && name.ends_with(PART_SUFFIX) {
+            let age = e.metadata().map(|m| crate::security::now_ms().saturating_sub(mtime_ms(&m))).unwrap_or(0);
+            if age > 60 * 60 * 1000 {
+                let _ = fs::remove_file(e.path());
+            }
         }
     }
 }

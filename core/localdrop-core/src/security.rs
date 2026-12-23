@@ -100,7 +100,8 @@ pub fn session_cookie(config: &Config, headers: &HeaderMap, room_id: &str, versi
         "Path=/".into(),
         "HttpOnly".into(),
         "SameSite=Lax".into(),
-        "Max-Age=86400".into(),
+        // Paired phones are remembered for 30 days when the PIN itself is remembered
+        format!("Max-Age={}", if config.state_file.is_some() { 30 * 86_400 } else { 86_400 }),
     ];
     if is_request_https(headers) {
         parts.push("Secure".into());
@@ -128,12 +129,30 @@ fn header_present(headers: &HeaderMap, name: &str) -> bool {
     headers.contains_key(name)
 }
 
+fn is_loopback_host(host: &str) -> bool {
+    let name = if host.starts_with('[') {
+        host.split_inclusive(']').next().unwrap_or("")
+    } else {
+        host.split(':').next().unwrap_or("")
+    };
+    name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "[::1]"
+}
+
 /// LAN mode only: request came straight from this machine, not through a proxy or tunnel.
 pub fn is_direct_localhost(config: &Config, headers: &HeaderMap, peer: SocketAddr) -> bool {
     if config.public_mode || !config.local_dev_trust {
         return false;
     }
     if header_present(headers, "x-forwarded-for") || header_present(headers, "forwarded") || header_present(headers, "cf-connecting-ip") {
+        return false;
+    }
+    // The browser on this PC also runs other people's pages. Refuse the ones that reach us
+    // cross-site (CSRF) or through their own host name (DNS rebinding).
+    let get = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if !get("host").map(is_loopback_host).unwrap_or(false) {
+        return false;
+    }
+    if !matches!(get("sec-fetch-site"), None | Some("same-origin") | Some("none")) {
         return false;
     }
     match peer.ip() {
@@ -165,7 +184,7 @@ pub fn is_valid_room_id(id: &str) -> bool {
     (3..=24).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Reduce to a safe base name. Empty string = rejected.
+/// Reduce to a safe base name for looking up a stored file. Empty string = rejected.
 pub fn sanitize_filename(name: &str) -> String {
     let cleaned = name.replace('\0', "");
     let cleaned = cleaned.trim();
@@ -173,7 +192,48 @@ pub fn sanitize_filename(name: &str) -> String {
     if base.is_empty() || base == "." || base == ".." {
         return String::new();
     }
+    // On Windows "name:stream" and wildcards are not plain file names
+    if cfg!(windows) && base.contains([':', '*', '?', '"', '<', '>', '|']) {
+        return String::new();
+    }
     base.to_string()
+}
+
+/// Longest stored name in bytes: leaves room for " (123)" under the 255 limit of every file system.
+const MAX_NAME_BYTES: usize = 200;
+
+/// Turn any name a device sends into one that works on Windows, macOS, Linux and Android.
+pub fn storage_filename(name: &str) -> String {
+    let base = name.trim().rsplit(['/', '\\']).next().unwrap_or("");
+    let mut out: String = base
+        .chars()
+        .filter(|c| !matches!(*c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
+        .collect();
+    out = out.trim_start().trim_end_matches([' ', '.']).to_string();
+    if out.is_empty() {
+        return String::new();
+    }
+    // Hidden files and our private-rooms folder are never listed, so the file would seem lost
+    let device = out.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")) && device.as_bytes()[3].is_ascii_digit());
+    if out.starts_with('.') || out == "_rooms" || reserved {
+        out.insert(0, '_');
+    }
+    if out.len() > MAX_NAME_BYTES {
+        let ext = match out.rfind('.') {
+            Some(i) if i > 0 && out.len() - i <= 20 => out[i..].to_string(),
+            _ => String::new(),
+        };
+        let mut cut = MAX_NAME_BYTES - ext.len();
+        while !out.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.truncate(cut);
+        out.push_str(&ext);
+    }
+    out
 }
 
 pub fn extension_lower(name: &str) -> String {
@@ -194,6 +254,7 @@ pub fn safe_inline_mime(name: &str) -> Option<&'static str> {
         "bmp" => "image/bmp",
         "mp4" => "video/mp4",
         "webm" => "video/webm",
+        "mov" => "video/quicktime", // iPhone videos
         "mp3" => "audio/mpeg",
         "wav" => "audio/wav",
         "ogg" => "audio/ogg",
@@ -329,6 +390,33 @@ mod tests {
         assert_eq!(sanitize_filename("a\\b\\c.png"), "c.png");
         assert_eq!(sanitize_filename(".."), "");
         assert_eq!(sanitize_filename("  "), "");
+    }
+
+    #[test]
+    fn storage_names() {
+        assert_eq!(storage_filename("../../a:b?.txt"), "a_b_.txt");
+        assert_eq!(storage_filename("con.txt"), "_con.txt");
+        assert_eq!(storage_filename("COM1"), "_COM1");
+        assert_eq!(storage_filename("console.txt"), "console.txt");
+        assert_eq!(storage_filename(".env"), "_.env");
+        assert_eq!(storage_filename("..."), "");
+        let long = storage_filename(&("फ".repeat(200) + ".jpeg"));
+        assert!(long.len() <= 200 && long.ends_with(".jpeg"));
+    }
+
+    #[test]
+    fn localhost_trust_needs_own_host_and_same_origin() {
+        let config = Config::from_map(&HashMap::new());
+        let peer: SocketAddr = "127.0.0.1:1".parse().unwrap();
+        let h = |pairs: &[(&'static str, &'static str)]| {
+            pairs.iter().map(|(k, v)| (axum::http::HeaderName::from_static(k), v.parse().unwrap())).collect::<HeaderMap>()
+        };
+        assert!(is_direct_localhost(&config, &h(&[("host", "localhost:5050"), ("sec-fetch-site", "same-origin")]), peer));
+        assert!(is_direct_localhost(&config, &h(&[("host", "[::1]:5050")]), peer));
+        assert!(!is_direct_localhost(&config, &h(&[("host", "evil.example:5050")]), peer));
+        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost.evil.example")]), peer));
+        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost:5050"), ("sec-fetch-site", "cross-site")]), peer));
+        assert!(!is_direct_localhost(&config, &h(&[("host", "localhost")]), "192.168.1.5:1".parse().unwrap()));
     }
 
     #[test]

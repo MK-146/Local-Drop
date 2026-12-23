@@ -12,18 +12,19 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::Router;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use futures_util::StreamExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tower_http::services::ServeDir;
 
 use crate::hub;
 use crate::net::{hostname, network_addresses, qr_data_url};
 use crate::rooms::{truncate, DEFAULT_ROOM_ID};
 use crate::security::{
-    check_pin, clear_session_cookie, client_ip, encode_uri_component, is_direct_localhost, is_valid_room_id, now_ms, parse_cookies,
+    check_pin, clear_session_cookie, client_ip, encode_uri_component, is_direct_localhost, is_valid_room_id, parse_cookies,
     safe_inline_mime, sanitize_filename, session_cookie, verify_session, PinCheck, RateCheck,
 };
-use crate::storage::{create_unique_file, directory_size, format_bytes, list_room_files, FileInfo};
-use crate::SharedState;
+use crate::storage::{directory_size, format_bytes, list_room_files, FileInfo, PartFile};
+use crate::{SharedState, TransferGuard};
 
 const JSON_BODY_LIMIT: usize = 1024 * 1024;
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
@@ -53,15 +54,24 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/clipboard/{id}", delete(clipboard_delete))
         .fallback_service(ServeDir::new(web_ui))
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT))
-        .layer(middleware::from_fn(security_headers))
+        .layer(middleware::from_fn_with_state(state.clone(), guard_and_headers))
         .with_state(state)
 }
 
 // ---------- helpers ----------
 
-async fn security_headers(req: Request, next: Next) -> Response {
-    let mut res = next.run(req).await;
+async fn guard_and_headers(State(state): State<SharedState>, req: Request, next: Next) -> Response {
+    let is_api = req.uri().path().starts_with("/api/");
+    let is_write = !matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD);
+    // Browsers send Origin with every write: pages of other sites get nothing done here
+    let mut res = if is_api && is_write && !hub::is_allowed_origin(&state.config, req.headers()) {
+        err(StatusCode::FORBIDDEN, "Request from another site refused")
+    } else {
+        next.run(req).await
+    };
     let h = res.headers_mut();
+    // API data is private; the web UI must be re-checked so an app update shows at once
+    h.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static(if is_api { "no-store" } else { "no-cache" }));
     for (name, value) in [
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
@@ -258,6 +268,8 @@ async fn health(State(state): State<SharedState>) -> Response {
         StatusCode::OK,
         json!({
             "status": "ok",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocol": crate::PROTOCOL_VERSION,
             "mode": if state.config.public_mode { "public" } else { "local" },
             "uptimeSec": state.started.elapsed().as_secs_f64().round() as u64,
             "activeRooms": active,
@@ -283,7 +295,13 @@ async fn bootstrap(State(state): State<SharedState>, ConnectInfo(peer): Peer, he
     )
 }
 
-async fn create_room(State(state): State<SharedState>, ConnectInfo(peer): Peer, headers: HeaderMap, body: Bytes) -> Response {
+async fn create_room(State(state): State<SharedState>, ConnectInfo(peer): Peer, headers: HeaderMap, Query(q): Q, body: Bytes) -> Response {
+    // On a home server a room uses the owner's disk: only paired devices may open one
+    if !state.config.public_mode {
+        if let Err(r) = require_auth(&state, &headers, peer, &q, None) {
+            return r;
+        }
+    }
     let body = match parse_json(&headers, &body) {
         Ok(b) => b,
         Err(r) => return r,
@@ -447,7 +465,20 @@ enum UploadError {
     TooMany,
     Quota,
     Malformed,
+    DiskFull,
     Io,
+}
+
+impl From<std::io::Error> for UploadError {
+    fn from(e: std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => UploadError::DiskFull,
+            _ => {
+                eprintln!("Upload failed: {e}");
+                UploadError::Io
+            }
+        }
+    }
 }
 
 /// Releases this upload's share of the global in-flight counter, whatever happens.
@@ -482,6 +513,7 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
         Ok(m) => m,
         Err(_) => return err(StatusCode::BAD_REQUEST, "No files were uploaded"),
     };
+    let _transfer = TransferGuard::new(&state);
     let config = &state.config;
     let Some(dir) = room_dir(&state, &room_id) else { return err(StatusCode::INTERNAL_SERVER_ERROR, "Room context missing") };
     if tokio::fs::create_dir_all(&dir).await.is_err() {
@@ -504,8 +536,8 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
     const DRAIN_CAP: u64 = 256 * 1024 * 1024;
     let mut drained = 0u64;
     let mut failure: Option<UploadError> = None;
-    let mut written: Vec<std::path::PathBuf> = Vec::new();
-    let mut uploaded: Vec<FileInfo> = Vec::new();
+    // Finished files wait here, still hidden, until the whole request has succeeded
+    let mut finished: Vec<(PartFile, String, u64)> = Vec::new();
     let mut file_count = 0usize;
     let mut in_flight = InFlight { state: &state, bytes: 0 };
 
@@ -529,11 +561,12 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
 
         if is_file && failure.is_none() {
             let original = field.file_name().unwrap_or_default().to_string();
-            let created = create_unique_file(&dir, &original);
-            match created {
-                Err(_) => failure = Some(UploadError::Io),
-                Ok((name, path, std_file)) => {
-                    written.push(path.clone());
+            if max_total > 0 {
+                base_usage = directory_size(&config.received_dir);
+            }
+            match PartFile::create(&dir) {
+                Err(e) => failure = Some(e.into()),
+                Ok((part, std_file)) => {
                     let mut out = tokio::io::BufWriter::with_capacity(config.disk_buffer_size, tokio::fs::File::from_std(std_file));
                     let mut size = 0u64;
                     loop {
@@ -549,8 +582,8 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
                                     failure = Some(UploadError::Quota);
                                     break;
                                 }
-                                if out.write_all(&chunk).await.is_err() {
-                                    failure = Some(UploadError::Io);
+                                if let Err(e) = out.write_all(&chunk).await {
+                                    failure = Some(e.into());
                                     break;
                                 }
                             }
@@ -561,14 +594,14 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
                             }
                         }
                     }
-                    if out.flush().await.is_err() && failure.is_none() {
-                        failure = Some(UploadError::Io);
+                    if failure.is_none() {
+                        if let Err(e) = out.flush().await {
+                            failure = Some(e.into());
+                        }
                     }
                     drop(out);
                     if failure.is_none() {
-                        base_usage += size;
-                        in_flight.release();
-                        uploaded.push(FileInfo::new(&name, size, now_ms(), &room_id, false));
+                        finished.push((part, original, size));
                         continue 'fields;
                     }
                 }
@@ -589,18 +622,32 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
             }
         }
     }
+
+    let mut uploaded: Vec<FileInfo> = Vec::new();
+    if failure.is_none() {
+        for (part, original, size) in finished {
+            match part.commit(&dir, &original) {
+                Ok((name, mtime)) => uploaded.push(FileInfo::new(&name, size, mtime, &room_id, false)),
+                Err(e) => {
+                    failure = Some(e.into());
+                    break;
+                }
+            }
+        }
+    }
     drop(in_flight);
 
     if let Some(failure) = failure {
-        // Same as multer: a failed request keeps none of its files
-        for path in &written {
-            let _ = tokio::fs::remove_file(path).await;
+        // A failed request keeps none of its files
+        for f in &uploaded {
+            let _ = tokio::fs::remove_file(dir.join(&f.name)).await;
         }
         return match failure {
             UploadError::TooLarge => err(StatusCode::PAYLOAD_TOO_LARGE, format!("File exceeds maximum allowed size ({})", format_bytes(config.max_file_size_bytes))),
             UploadError::TooMany => err(StatusCode::BAD_REQUEST, format!("Too many files in one upload (max {})", config.max_files_per_upload)),
             UploadError::Quota => err(StatusCode::INSUFFICIENT_STORAGE, quota_msg()),
-            UploadError::Malformed if uploaded.is_empty() => err(StatusCode::BAD_REQUEST, "No files were uploaded"),
+            UploadError::DiskFull => err(StatusCode::INSUFFICIENT_STORAGE, "The receiving device has run out of storage space"),
+            UploadError::Malformed if file_count == 0 => err(StatusCode::BAD_REQUEST, "No files were uploaded"),
             UploadError::Malformed => err(StatusCode::BAD_REQUEST, "Invalid multipart body"),
             UploadError::Io => err(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error"),
         };
@@ -615,6 +662,32 @@ async fn upload(State(state): State<SharedState>, ConnectInfo(peer): Peer, heade
         StatusCode::OK,
         json!({ "success": true, "message": format!("Successfully uploaded {} file(s)", uploaded.len()), "files": uploaded }),
     )
+}
+
+enum Range {
+    /// First and last byte, inclusive.
+    Bytes(u64, u64),
+    Unsatisfiable,
+    /// Not a form we support (several ranges, other units): send the whole file.
+    Ignore,
+}
+
+fn parse_range(value: &str, total: u64) -> Range {
+    let Some((from, to)) = value.trim().strip_prefix("bytes=").filter(|v| !v.contains(',')).and_then(|v| v.split_once('-')) else {
+        return Range::Ignore;
+    };
+    let (from, to) = (from.trim(), to.trim());
+    let (start, end) = match (from.parse::<u64>(), to.parse::<u64>()) {
+        (Ok(a), Ok(b)) if a <= b => (a, b),
+        (Ok(a), Err(_)) if to.is_empty() => (a, u64::MAX),
+        (Err(_), Ok(n)) if from.is_empty() && n > 0 => (total.saturating_sub(n), u64::MAX),
+        (Err(_), Ok(0)) if from.is_empty() => return Range::Unsatisfiable,
+        _ => return Range::Ignore,
+    };
+    if start >= total {
+        return Range::Unsatisfiable;
+    }
+    Range::Bytes(start, end.min(total - 1))
 }
 
 async fn download(State(state): State<SharedState>, ConnectInfo(peer): Peer, headers: HeaderMap, Query(q): Q, Path(filename): Path<String>) -> Response {
@@ -632,17 +705,49 @@ async fn download(State(state): State<SharedState>, ConnectInfo(peer): Peer, hea
         Ok(m) if m.is_file() => m,
         _ => return (StatusCode::NOT_FOUND, "File not found").into_response(),
     };
-    let file = match tokio::fs::File::open(&path).await {
+    let mut file = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
         Err(_) => return (StatusCode::NOT_FOUND, "File not found").into_response(),
     };
-    let body = Body::from_stream(tokio_util::io::ReaderStream::with_capacity(file, state.config.disk_buffer_size));
+
+    // Ranges: Safari needs them to play video, and browsers use them to resume a cut-off download
+    let total = meta.len();
+    let mtime = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis()).unwrap_or(0);
+    let etag = format!("\"{total:x}-{mtime:x}\"");
+    let unchanged = header_str(&headers, "if-range").map(|v| v == etag).unwrap_or(true);
+    let range = match header_str(&headers, "range").filter(|_| unchanged).map(|v| parse_range(v, total)) {
+        Some(Range::Bytes(start, end)) => Some((start, end)),
+        Some(Range::Unsatisfiable) => {
+            let mut res = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{total}")) {
+                res.headers_mut().insert(header::CONTENT_RANGE, v);
+            }
+            return res;
+        }
+        Some(Range::Ignore) | None => None,
+    };
+    let (start, len) = range.map(|(s, e)| (s, e - s + 1)).unwrap_or((0, total));
+    if start > 0 && file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let transfer = TransferGuard::new(&state);
+    let stream = tokio_util::io::ReaderStream::with_capacity(file.take(len), 512 * 1024).map(move |chunk| {
+        let _held_until_the_stream_ends = &transfer;
+        chunk
+    });
+    let body = Body::from_stream(stream);
 
     let inline = q.get("inline").map(|v| v == "true").unwrap_or(false);
     let mut builder = Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_LENGTH, meta.len())
+        .status(if range.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
+        .header(header::CONTENT_LENGTH, len)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ETAG, &etag)
+        .header(header::CACHE_CONTROL, "private, no-cache")
         .header("x-content-type-options", "nosniff");
+    if let Some((start, end)) = range {
+        builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
+    }
 
     builder = match (inline, safe_inline_mime(&name)) {
         (true, Some(mime)) => builder
@@ -679,6 +784,7 @@ async fn delete_file(State(state): State<SharedState>, ConnectInfo(peer): Peer, 
     }
 }
 
+/// Opens the room folder on this PC; with `?file=name`, also selects that file.
 async fn open_folder(State(state): State<SharedState>, ConnectInfo(peer): Peer, headers: HeaderMap, Query(q): Q) -> Response {
     let room_id = match require_auth(&state, &headers, peer, &q, None) {
         Ok(id) => id,
@@ -688,17 +794,35 @@ async fn open_folder(State(state): State<SharedState>, ConnectInfo(peer): Peer, 
         return err(StatusCode::FORBIDDEN, "Folder opening is only permitted on the local host PC");
     }
     let Some(dir) = room_dir(&state, &room_id) else { return err(StatusCode::NOT_FOUND, "Room not found") };
-    let program = if cfg!(target_os = "windows") {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    match std::process::Command::new(program).arg(&dir).spawn() {
-        Ok(_) => json_resp(StatusCode::OK, json!({ "success": true })),
+    // Rebuilding from components turns any '/' into '\\' on Windows, which Explorer needs
+    let dir: std::path::PathBuf = dir.components().collect();
+    let file = q.get("file").map(|f| sanitize_filename(f)).filter(|f| !f.is_empty()).map(|f| dir.join(f)).filter(|p| p.is_file());
+    match open_in_file_manager(&dir, file.as_deref()) {
+        Ok(()) => json_resp(StatusCode::OK, json!({ "success": true })),
         Err(_) => err(StatusCode::INTERNAL_SERVER_ERROR, "Failed to open folder"),
     }
+}
+
+#[cfg(windows)]
+fn open_in_file_manager(dir: &std::path::Path, file: Option<&std::path::Path>) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("explorer");
+    match file {
+        // Explorer parses its own command line, so the quotes must be exactly here
+        Some(f) => cmd.raw_arg(format!("/select,\"{}\"", f.display())),
+        None => cmd.arg(dir),
+    };
+    cmd.spawn().map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn open_in_file_manager(dir: &std::path::Path, file: Option<&std::path::Path>) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
+    match file {
+        Some(f) if cfg!(target_os = "macos") => cmd.arg("-R").arg(f),
+        _ => cmd.arg(dir),
+    };
+    cmd.spawn().map(|_| ())
 }
 
 // ---------- clipboard ----------
@@ -758,4 +882,30 @@ async fn clipboard_clear(State(state): State<SharedState>, ConnectInfo(peer): Pe
     state.rooms.lock().unwrap().clear_clipboard(&room_id);
     state.broadcast(&room_id, "clipboard_cleared", json!({}));
     json_resp(StatusCode::OK, json!({ "success": true, "message": "All clipboard items cleared" }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(v: &str, total: u64) -> Option<(u64, u64)> {
+        match parse_range(v, total) {
+            Range::Bytes(a, b) => Some((a, b)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn ranges() {
+        assert_eq!(range("bytes=0-1", 10), Some((0, 1)));
+        assert_eq!(range("bytes=4-", 10), Some((4, 9)));
+        assert_eq!(range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(range("bytes=-30", 10), Some((0, 9)));
+        assert_eq!(range("bytes=5-500", 10), Some((5, 9)));
+        assert!(matches!(parse_range("bytes=10-", 10), Range::Unsatisfiable));
+        assert!(matches!(parse_range("bytes=0-", 0), Range::Unsatisfiable));
+        assert!(matches!(parse_range("bytes=0-1,4-5", 10), Range::Ignore));
+        assert!(matches!(parse_range("bytes=5-2", 10), Range::Ignore));
+        assert!(matches!(parse_range("lines=1-2", 10), Range::Ignore));
+    }
 }

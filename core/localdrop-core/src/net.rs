@@ -13,23 +13,65 @@ pub struct NetAddress {
     pub is_preferred: bool,
 }
 
-/// Non-internal IPv4 addresses, Wi-Fi / hotspot / Ethernet first.
+/// Adapters a phone on the same Wi-Fi cannot reach: virtual machines, containers, VPNs.
+const VIRTUAL: [&str; 22] = [
+    "vethernet", "virtualbox", "vmware", "vmnet", "docker", "wsl", "hyper-v", "tailscale", "zerotier", "wireguard", "openvpn",
+    "vpn", "tap-", "tun", "utun", "veth", "virbr", "br-", "loopback", "bluetooth", "warp", "npcap",
+];
+
+/// Higher = more likely the address a phone can open.
+fn score(name: &str, ip: std::net::Ipv4Addr, route_ip: Option<std::net::Ipv4Addr>) -> i32 {
+    let name = name.to_lowercase();
+    let o = ip.octets();
+    let mut s = 0;
+    if VIRTUAL.iter().any(|v| name.contains(v)) {
+        s -= 100;
+    }
+    if o[0] == 192 && o[1] == 168 && o[2] == 56 {
+        s -= 60; // VirtualBox host-only default, often named just "Ethernet 2"
+    }
+    if route_ip == Some(ip) {
+        s += 40;
+    }
+    if ["wi-fi", "wifi", "wireless", "wlan", "wlp", "hotspot", "ethernet", "eth", "enp", "en0"].iter().any(|k| name.contains(k)) {
+        s += 20;
+    }
+    if o[0] == 192 && o[1] == 168 && o[2] == 137 {
+        s += 15; // Windows Mobile Hotspot
+    }
+    if ip.is_private() {
+        s += 5;
+    }
+    s
+}
+
+/// The address this machine uses to reach other networks. Connecting a UDP socket sends nothing.
+fn route_ip() -> Option<std::net::Ipv4Addr> {
+    let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    sock.connect("192.0.2.1:9").ok()?;
+    match sock.local_addr().ok()?.ip() {
+        std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_unspecified() => Some(v4),
+        _ => None,
+    }
+}
+
+/// IPv4 addresses other devices might reach, best guess first.
 pub fn network_addresses() -> Vec<NetAddress> {
-    let mut out: Vec<NetAddress> = if_addrs::get_if_addrs()
+    let route = route_ip();
+    let mut found: Vec<(i32, NetAddress)> = if_addrs::get_if_addrs()
         .unwrap_or_default()
         .into_iter()
-        .filter(|i| !i.is_loopback())
         .filter_map(|i| match i.ip() {
-            std::net::IpAddr::V4(v4) => {
-                let lname = i.name.to_lowercase();
-                let preferred = ["wi-fi", "wireless", "wlan", "hotspot", "ethernet"].iter().any(|k| lname.contains(k));
-                Some(NetAddress { interface: i.name.clone(), ip: v4.to_string(), is_preferred: preferred })
+            // 169.254.x.x means the adapter has no network
+            std::net::IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => {
+                let s = score(&i.name, v4, route);
+                Some((s, NetAddress { interface: i.name.clone(), ip: v4.to_string(), is_preferred: s > 0 }))
             }
             _ => None,
         })
         .collect();
-    out.sort_by_key(|a| !a.is_preferred); // stable: preferred first
-    out
+    found.sort_by_key(|(s, _)| -s);
+    found.into_iter().map(|(_, a)| a).collect()
 }
 
 pub fn hostname() -> String {
@@ -99,4 +141,21 @@ pub fn qr_terminal(content: &str) -> Option<String> {
         y += 2;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_network_beats_virtual_ones() {
+        let ip = |s: &str| s.parse::<std::net::Ipv4Addr>().unwrap();
+        let wifi = score("Wi-Fi", ip("192.168.1.5"), Some(ip("192.168.1.5")));
+        assert!(wifi > score("vEthernet (WSL)", ip("172.20.0.1"), None));
+        assert!(wifi > score("Ethernet 2", ip("192.168.56.1"), None));
+        // A full-tunnel VPN owns the default route, but phones are still on the Wi-Fi
+        assert!(score("Wi-Fi", ip("192.168.1.5"), None) > score("WireGuard Tunnel", ip("10.8.0.2"), Some(ip("10.8.0.2"))));
+        // Offline: only the PC's own hotspot
+        assert!(score("Local Area Connection* 10", ip("192.168.137.1"), None) > 0);
+    }
 }

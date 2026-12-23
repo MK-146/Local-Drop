@@ -2,29 +2,38 @@
 //! Behaviour follows protocol/websocket.md.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::http::HeaderMap;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::mpsc::{channel, Sender};
+use tokio::sync::Notify;
 
 use crate::rooms::DEFAULT_ROOM_ID;
 use crate::security::{check_pin, client_ip, is_direct_localhost, parse_cookies, verify_session, PinCheck};
 use crate::{Config, SharedState};
+
+/// Messages waiting for one device. A device this far behind is disconnected instead of
+/// growing memory; its app reconnects and reloads the lists.
+const QUEUE: usize = 256;
 
 pub struct WsClient {
     pub room_id: Option<String>,
     pub authorized: bool,
     pub default_name: String,
     pub default_type: String,
-    tx: UnboundedSender<Message>,
+    tx: Sender<Message>,
+    overflow: Arc<Notify>,
 }
 
 impl WsClient {
     pub fn send_text(&self, text: String) {
-        let _ = self.tx.send(Message::Text(text.into()));
+        if self.tx.try_send(Message::Text(text.into())).is_err() {
+            self.overflow.notify_one();
+        }
     }
 }
 
@@ -106,7 +115,8 @@ fn direct(event: &str, data: Option<Value>) -> Message {
 pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAddr, headers: HeaderMap, requested_room: Option<String>) {
     let client_id = uuid::Uuid::new_v4().to_string();
     let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = unbounded_channel::<Message>();
+    let (tx, mut rx) = channel::<Message>(QUEUE);
+    let overflow = Arc::new(Notify::new());
 
     let (default_name, default_type) = detect_device(header_str(&headers, "user-agent").unwrap_or(""));
     state.clients.lock().unwrap().insert(
@@ -117,6 +127,7 @@ pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAd
             default_name: default_name.to_string(),
             default_type: default_type.to_string(),
             tx: tx.clone(),
+            overflow: overflow.clone(),
         },
     );
 
@@ -164,12 +175,13 @@ pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAd
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 _ => {}
             },
+            _ = overflow.notified() => break,
             _ = heartbeat.tick() => {
                 if !alive {
                     break;
                 }
                 alive = false;
-                let _ = tx.send(Message::Ping(Default::default()));
+                let _ = tx.try_send(Message::Ping(Default::default()));
             }
         }
     }
@@ -187,7 +199,7 @@ pub async fn handle_socket(state: SharedState, socket: WebSocket, peer: SocketAd
 fn handle_text(
     state: &SharedState,
     client_id: &str,
-    tx: &UnboundedSender<Message>,
+    tx: &Sender<Message>,
     headers: &HeaderMap,
     peer: SocketAddr,
     cookie_payload: &dyn Fn() -> Option<crate::security::SessionPayload>,
@@ -232,7 +244,7 @@ fn handle_text(
                     PinCheck::Ok => pin_ok = true,
                     PinCheck::Wrong => {}
                     PinCheck::Limited { retry_after_sec } => {
-                        let _ = tx.send(direct(
+                        let _ = tx.try_send(direct(
                             "auth_failed",
                             Some(json!({
                                 "error": format!("Too many incorrect attempts. Try again in {retry_after_sec}s."),
@@ -248,10 +260,10 @@ fn handle_text(
             match room {
                 Some((room_id, _, _)) if cookie_ok || pin_ok || local_ok => {
                     state.authorize_socket(client_id, &room_id, &device_name, &device_type);
-                    let _ = tx.send(direct("auth_success", Some(json!({ "roomId": room_id }))));
+                    let _ = tx.try_send(direct("auth_success", Some(json!({ "roomId": room_id }))));
                 }
                 _ => {
-                    let _ = tx.send(direct("auth_failed", Some(json!({ "error": "Invalid room or PIN" }))));
+                    let _ = tx.try_send(direct("auth_failed", Some(json!({ "error": "Invalid room or PIN" }))));
                 }
             }
         }
@@ -271,7 +283,7 @@ fn handle_text(
             }
         }
         "ping" => {
-            let _ = tx.send(direct("pong", None));
+            let _ = tx.try_send(direct("pong", None));
         }
         _ => {}
     }

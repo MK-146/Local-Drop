@@ -86,7 +86,14 @@ jobs:
         working-directory: tests/scenarios
       - run: npm ci
         working-directory: tests/ui
+      # Everything here runs as administrator, where WebView2 takes the debug port only from a machine policy
+      - name: Let the test see into the app window
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Path $key -Force | Out-Null
+          Set-ItemProperty -Path $key -Name 'localdrop-desktop.exe' -Value '--remote-debugging-port=0'
       - run: node --test tests/desktop/desktop.test.js
+        env: { LOCALDROP_WEBVIEW_POLICY: "1" }
       - uses: actions/upload-artifact@v7
         with:
           name: windows-installer

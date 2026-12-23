@@ -1,6 +1,6 @@
 // Starts a LocalDrop server as a separate process with the test profile,
 // runs the contract suite against it, then stops it.
-// Usage: node run-server.js legacy-node | rust
+// Usage: node run-server.js legacy-node | rust | android
 // Uses only each server's command line and env vars: no imports from its code.
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
@@ -14,7 +14,12 @@ const exe = process.platform === 'win32' ? '.exe' : '';
 const SERVERS = {
   'legacy-node': { cmd: process.execPath, args: [path.join(repoRoot, 'legacy-node', 'server.js')] },
   // Build first: cargo build -p localdrop-server
-  rust: { cmd: path.join(repoRoot, 'target', 'debug', `localdrop-server${exe}`), args: [] }
+  rust: { cmd: path.join(repoRoot, 'target', 'debug', `localdrop-server${exe}`), args: [] },
+  // The phone's server on this PC. Build first, in android/: ./gradlew :server:devServer
+  android: {
+    cmd: process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', `java${exe}`) : 'java',
+    args: ['-cp', ['*', 'classes'].map((p) => path.join(repoRoot, 'android', 'server', 'build', 'dev', p)).join(path.delimiter), 'com.localdrop.host.DevServer']
+  }
 };
 const target = process.argv[2] || 'legacy-node';
 const server = SERVERS[target];
@@ -22,7 +27,7 @@ if (!server) {
   console.error(`Unknown server "${target}". Use one of: ${Object.keys(SERVERS).join(', ')}`);
   process.exit(2);
 }
-if (!fs.existsSync(server.cmd)) {
+if (path.isAbsolute(server.cmd) && !fs.existsSync(server.cmd)) {
   console.error(`${server.cmd} not found. For rust, run: cargo build -p localdrop-server`);
   process.exit(2);
 }

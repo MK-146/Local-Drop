@@ -11,7 +11,8 @@
   "scripts": {
     "test": "node --test --test-concurrency=1 \"specs/*.test.js\"",
     "test:legacy-node": "node run-server.js legacy-node",
-    "test:rust": "node run-server.js rust"
+    "test:rust": "node run-server.js rust",
+    "test:android": "node run-server.js android"
   },
   "dependencies": {
     "ws": "^8.23.1"

@@ -9,15 +9,28 @@ const { after } = require('node:test');
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const exe = process.platform === 'win32' ? '.exe' : '';
-const BIN = process.env.LOCALDROP_SERVER_BIN || path.join(repoRoot, 'target', 'debug', `localdrop-server${exe}`);
-if (!fs.existsSync(BIN)) throw new Error(`${BIN} not found. Run: cargo build -p localdrop-server`);
+// LOCALDROP_SERVER=android runs the phone's server (Java) on this PC instead of the Rust one
+const ANDROID = process.env.LOCALDROP_SERVER === 'android';
+const BIN = ANDROID
+  ? (process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', `java${exe}`) : 'java')
+  : process.env.LOCALDROP_SERVER_BIN || path.join(repoRoot, 'target', 'debug', `localdrop-server${exe}`);
+const devDir = path.join(repoRoot, 'android', 'server', 'build', 'dev');
+const ARGS = ANDROID ? ['-Xmx256m', '-cp', ['*', 'classes'].map((p) => path.join(devDir, p)).join(path.delimiter), 'com.localdrop.host.DevServer'] : [];
+if (ANDROID && !fs.existsSync(devDir)) throw new Error(`${devDir} not found. In android/ run: ./gradlew :server:devServer`);
+if (!ANDROID && !fs.existsSync(BIN)) throw new Error(`${BIN} not found. Run: cargo build -p localdrop-server`);
 
 const PIN = '246810';
 const running = new Set();
 const tempDirs = [];
 after(async () => {
   for (const s of [...running]) await s.stop();
-  for (const d of tempDirs) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 });
+  for (const d of tempDirs) {
+    try {
+      fs.rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (e) {
+      // still held by a closing program; it is only a temp folder
+    }
+  }
 });
 
 function tempDir() {
@@ -47,13 +60,16 @@ function lanIp() {
 
 async function startServer({ dir = tempDir(), port, env = {} } = {}) {
   const usePort = port || (await freePort());
-  const received = path.join(dir, 'received');
-  const child = spawn(BIN, [], {
+  const root = path.join(dir, 'received');
+  // The phone keeps each room in its own folder; the PC keeps the main room directly in Downloads/LocalDrop
+  const received = ANDROID ? path.join(root, 'main') : root;
+  fs.mkdirSync(received, { recursive: true });
+  const child = spawn(BIN, ARGS, {
     env: {
       ...process.env,
       PORT: String(usePort),
       PIN,
-      RECEIVED_DIR: received,
+      RECEIVED_DIR: root,
       WEB_UI_DIR: path.join(repoRoot, 'web-ui'),
       ...env
     },
@@ -179,6 +195,6 @@ async function until(fn, ms = 5000) {
 }
 
 module.exports = {
-  PIN, startServer, request, upload, openPartialUpload, pair, sleep, until, tempDir, lanIp,
+  ANDROID, PIN, startServer, request, upload, openPartialUpload, pair, sleep, until, tempDir, lanIp,
   partHead, partTail, multipartType
 };

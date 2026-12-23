@@ -12,7 +12,11 @@ before(async () => {
   const channel = process.env.UI_BROWSER || (process.platform === 'win32' ? 'msedge' : 'chrome');
   browser = await chromium.launch({ channel });
 });
-after(() => browser?.close());
+const relays = [];
+after(async () => {
+  relays.forEach((r) => r.close());
+  await browser?.close();
+});
 
 const skip = lanIp() ? false : 'no LAN address on this machine';
 
@@ -63,13 +67,15 @@ async function flakyRelay(targetPort, host) {
     });
   });
   await new Promise((r) => server.listen(0, host, r));
-  return {
+  const relay = {
     url: `http://${host}:${server.address().port}`,
     slow(n) { bytesPerTick = n; },
     cut() { online = false; for (const s of sockets) s.destroy(); },
     restore() { online = true; },
     close() { online = false; for (const s of sockets) s.destroy(); server.close(); }
   };
+  relays.push(relay);
+  return relay;
 }
 
 test('PC and phone pair, send files both ways, and see them at once', { skip }, async () => {
@@ -144,7 +150,6 @@ test('Wi-Fi drops in the middle of sending: the upload recovers by itself', { sk
   assert.ok(await until(() => fs.existsSync(path.join(s.received, 'holiday.mp4')), 20000), 'file arrived after reconnect');
   await phone.locator('.file-card', { hasText: 'holiday.mp4' }).waitFor();
   assert.deepEqual(fs.readdirSync(s.received), ['holiday.mp4']);
-  relay.close();
 });
 
 test('things shared while the phone was away show up when it returns', { skip, timeout: 60000 }, async () => {
@@ -159,7 +164,6 @@ test('things shared while the phone was away show up when it returns', { skip, t
   await phone.locator('.file-card', { hasText: 'missed.txt' }).waitFor({ timeout: 10000 });
   assert.equal(await phone.locator('.clipboard-text').textContent(), 'missed note');
   await phone.getByText('Offline LAN').waitFor();
-  relay.close();
 });
 
 test('cancel stops sending and leaves nothing on the PC', { skip }, async () => {
@@ -173,7 +177,6 @@ test('cancel stops sending and leaves nothing on the PC', { skip }, async () => 
   await phone.locator('#cancelUploadBtn').click();
   await phone.locator('#uploadProgressCard').waitFor({ state: 'hidden' });
   assert.ok(await until(() => fs.readdirSync(s.received).length === 0));
-  relay.close();
 });
 
 test('a file over the limit is named, the others still arrive', async () => {
@@ -181,9 +184,9 @@ test('a file over the limit is named, the others still arrive', async () => {
   const dir = tempDir();
   const pc = await openPc(s);
   await pc.setInputFiles('#fileInput', [file(dir, 'big.iso', 2 * 1024 * 1024), file(dir, 'ok.txt', 5)]);
-  await pc.locator('.upload-errors li', { hasText: 'big.iso' }).waitFor();
-  assert.deepEqual(fs.readdirSync(s.received), ['ok.txt']);
   await pc.getByText('1 of 2 sent').waitFor();
+  assert.deepEqual(fs.readdirSync(s.received), ['ok.txt']);
+  await pc.locator('.upload-errors li', { hasText: 'big.iso' }).waitFor();
 });
 
 test('a new PIN sends the phone back to the PIN screen', { skip }, async () => {

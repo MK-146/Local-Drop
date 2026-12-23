@@ -33,4 +33,5 @@ A device needs the 6-digit PIN from the QR code. Guessing is blocked after 8 wro
 1. Set the same version in `Cargo.toml` and `android/app/build.gradle.kts` (raise `versionCode` too).
 2. Once: create the Android signing key ([how](android/README.md#release-apk)) and add the repository secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 3. Push a tag such as `v1.0.0`. GitHub tests everything, builds both apps and makes a draft release.
-4. Try the files from the draft, then publish it. The website's download buttons then work.
+4. Try the files from the draft, then publish it.
+5. Run the Website workflow in the Actions tab. It copies the new installers into the site, so the download buttons serve them directly.
